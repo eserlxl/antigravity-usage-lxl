@@ -35,12 +35,17 @@ A fast, lightweight, and powerful CLI tool to track your Antigravity model quota
 If you have Antigravity running in your IDE (VSCode, JetBrains, etc.), you can check your quota immediately **without logging in**.
 
 ```bash
-# Install globally
-npm install -g antigravity-usage
+# Install this fork globally, linked to a dedicated clone
+git clone https://github.com/eserlxl/antigravity-usage.git ~/.local/share/antigravity-usage
+cd ~/.local/share/antigravity-usage && npm ci && npm run build && npm install -g --prefix ~/.local .
 
 # Check quota immediately (uses your IDE's connection)
 antigravity-usage
 ```
+
+Update with `git pull --ff-only && npm ci && npm run build` in that clone. `antigravity-usage --version` ends in `-lxl.N` for this fork.
+
+> **Do not install this fork from a tarball or from npm.** `npm install -g antigravity-usage` installs the upstream package, not this fork. Fork versions such as `0.2.9-lxl.1` sort below upstream `0.2.9`, so `npm update -g` silently replaces a tarball install with upstream. `npm update -g` skips the linked install above.
 
 That's it! The tool automatically connects to your local Antigravity server to fetch the exact same data your IDE sees.
 
