@@ -37,13 +37,13 @@ If you have Antigravity running in your IDE (VSCode, JetBrains, etc.), you can c
 ```bash
 # Install this fork globally, linked to a dedicated clone
 git clone https://github.com/eserlxl/antigravity-usage.git ~/.local/share/antigravity-usage
-cd ~/.local/share/antigravity-usage && npm ci && npm run build && npm install -g --prefix ~/.local .
+~/.local/share/antigravity-usage/install.sh
 
 # Check quota immediately (uses your IDE's connection)
 antigravity-usage
 ```
 
-Update with `git pull --ff-only && npm ci && npm run build` in that clone. `antigravity-usage --version` ends in `-lxl.N` for this fork.
+Run `~/.local/share/antigravity-usage/install.sh` again to update. It pulls, rebuilds, relinks and fails unless `antigravity-usage --version` ends in `-lxl.N`.
 
 > **Do not install this fork from a tarball or from npm.** `npm install -g antigravity-usage` installs the upstream package, not this fork. Fork versions such as `0.2.9-lxl.1` sort below upstream `0.2.9`, so `npm update -g` silently replaces a tarball install with upstream. `npm update -g` skips the linked install above.
 
