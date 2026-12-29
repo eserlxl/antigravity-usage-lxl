@@ -2,106 +2,70 @@
  * Tests for cache management
  */
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import {
-  isCacheValid,
-  getCacheAge,
-  saveCache,
-  loadCache,
-  invalidateCache
-} from '../../src/accounts/cache.js'
-import { ensureAccountDir } from '../../src/accounts/storage.js'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { saveCache, loadCache, invalidateCache } from '../../src/accounts/cache.js'
+import { ensureAccountDir, saveAccountCache } from '../../src/accounts/storage.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
 
 describe('accounts/cache', () => {
   const testEmail = 'test@example.com'
-  
+  const now = Date.parse('2026-01-15T10:00:00Z')
+  const snapshot: QuotaSnapshot = {
+    timestamp: new Date(now).toISOString(),
+    method: 'google',
+    email: testEmail,
+    models: [{ label: 'Test Model', modelId: 'test-model', isExhausted: false, remainingPercentage: 0.75 }]
+  }
+
   beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
     ensureAccountDir(testEmail)
   })
 
-  describe('isCacheValid', () => {
-    it('should return false when no cache exists', () => {
-      expect(isCacheValid(testEmail)).toBe(false)
-    })
-
-    it('should return true for fresh cache', () => {
-      const snapshot: QuotaSnapshot = {
-        timestamp: new Date().toISOString(),
-        method: 'local',
-        models: []
-      }
-      
-      saveCache(testEmail, snapshot)
-      expect(isCacheValid(testEmail)).toBe(true)
-    })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
-  describe('saveCache / loadCache', () => {
-    it('should save and load cache', () => {
-      const snapshot: QuotaSnapshot = {
-        timestamp: '2026-01-15T10:00:00Z',
-        method: 'google',
-        email: testEmail,
-        models: [
-          {
-            label: 'Test Model',
-            modelId: 'test-model',
-            isExhausted: false,
-            remainingPercentage: 0.75
-          }
-        ]
-      }
-      
-      saveCache(testEmail, snapshot)
-      const loaded = loadCache(testEmail)
-      
-      expect(loaded).not.toBeNull()
-      expect(loaded?.method).toBe('google')
-      expect(loaded?.email).toBe(testEmail)
-      expect(loaded?.models.length).toBe(1)
-      expect(loaded?.models[0].label).toBe('Test Model')
-    })
-
-    it('should return null for non-existent cache', () => {
-      expect(loadCache('nonexistent@example.com')).toBeNull()
-    })
+  it('returns the snapshot and whole seconds of age even when the TTL expires', () => {
+    expect(loadCache(testEmail)).toBeNull()
+    saveCache(testEmail, snapshot)
+    expect(loadCache(testEmail)).toEqual({ snapshot, valid: true, age: 0 })
+    vi.setSystemTime(now + 299_999)
+    expect(loadCache(testEmail)).toEqual({ snapshot, valid: true, age: 299 })
+    vi.setSystemTime(now + 300_000)
+    expect(loadCache(testEmail)).toEqual({ snapshot, valid: false, age: 300 })
   })
 
-  describe('getCacheAge', () => {
-    it('should return null when no cache exists', () => {
-      expect(getCacheAge('nonexistent@example.com')).toBeNull()
-    })
-
-    it('should return age in seconds', () => {
-      const snapshot: QuotaSnapshot = {
-        timestamp: new Date().toISOString(),
-        method: 'local',
-        models: []
-      }
-      
-      saveCache(testEmail, snapshot)
-      const age = getCacheAge(testEmail)
-      
-      expect(age).not.toBeNull()
-      expect(age).toBeGreaterThanOrEqual(0)
-      expect(age).toBeLessThan(5) // Should be very recent
-    })
+  it.each(['invalid', new Date(now + 1).toISOString()])('rejects cachedAt %s', cachedAt => {
+    saveAccountCache(testEmail, { cachedAt, ttl: 300, data: snapshot })
+    expect(loadCache(testEmail)).toBeNull()
   })
 
-  describe('invalidateCache', () => {
-    it('should delete cache', () => {
-      const snapshot: QuotaSnapshot = {
-        timestamp: new Date().toISOString(),
-        method: 'local',
-        models: []
-      }
-      
-      saveCache(testEmail, snapshot)
-      expect(loadCache(testEmail)).not.toBeNull()
-      
-      invalidateCache(testEmail)
-      expect(loadCache(testEmail)).toBeNull()
+  it.each(['model', 'bucket'])('expires at the next %s reset within the TTL', source => {
+    const past = new Date(now - 1000).toISOString()
+    const next = new Date(now + 1000).toISOString()
+    saveCache(testEmail, {
+      ...snapshot,
+      models: [{ ...snapshot.models[0], resetTime: source === 'model' ? next : past }],
+      quotaGroups: [{
+        displayName: 'Test',
+        buckets: [{
+          bucketId: 'weekly', displayName: 'Weekly', window: 'weekly', remainingPercentage: 20,
+          resetTime: source === 'bucket' ? next : past
+        }]
+      }]
     })
+    vi.setSystemTime(now + 999)
+    expect(loadCache(testEmail)?.valid).toBe(true)
+    vi.setSystemTime(now + 1000)
+    expect(loadCache(testEmail)?.valid).toBe(false)
+  })
+
+  it('deletes the cached snapshot on invalidation', () => {
+    saveCache(testEmail, snapshot)
+    expect(loadCache(testEmail)).not.toBeNull()
+    invalidateCache(testEmail)
+    expect(loadCache(testEmail)).toBeNull()
   })
 })

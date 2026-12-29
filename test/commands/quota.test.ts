@@ -1,0 +1,132 @@
+import { existsSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAccountManager } from '../../src/accounts/manager.js'
+import * as storage from '../../src/accounts/storage.js'
+import { quotaCommand } from '../../src/commands/quota.js'
+import { getAccountDir } from '../../src/core/env.js'
+import {
+  AntigravityNotRunningError, LocalConnectionError, PortDetectionError, RateLimitError
+} from '../../src/core/errors.js'
+import { fetchQuota } from '../../src/quota/service.js'
+import type { QuotaSnapshot } from '../../src/quota/types.js'
+
+vi.mock('../../src/quota/service.js', () => ({ fetchQuota: vi.fn() }))
+
+describe('quota --json', () => {
+  const exitCode = process.exitCode
+  const email = 'test@example.com'
+  const other = 'other@example.com'
+  const tokens = { accessToken: 'test', refreshToken: '', expiresAt: Date.now() + 3_600_000 }
+  const snapshot: QuotaSnapshot = { email, method: 'google', timestamp: '2026-01-01T00:00:00Z', models: [] }
+
+  beforeEach(() => {
+    getAccountManager().addAccount({ ...tokens, email }, email)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+  })
+
+  afterEach(() => {
+    process.exitCode = exitCode
+    vi.mocked(fetchQuota).mockReset()
+    vi.restoreAllMocks()
+  })
+
+  function output() {
+    expect(console.log).toHaveBeenCalledOnce()
+    return JSON.parse(vi.mocked(console.log).mock.calls[0].join(' '))
+  }
+
+  it.each([
+    [new AntigravityNotRunningError(), 'Tip: Make sure'],
+    [new LocalConnectionError(), 'Tip: Try restarting'],
+    [new PortDetectionError(), 'Tip: This may happen'],
+    [new RateLimitError('Slow down', 1500), 'Retry after 2 seconds.']
+  ] as const)('sends advice for %s only to stderr', async (error, advice) => {
+    vi.mocked(fetchQuota).mockRejectedValueOnce(error)
+
+    await expect(quotaCommand({ json: true })).rejects.toThrow('exit')
+
+    expect(process.exit).toHaveBeenCalledWith(1)
+    expect(console.log).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(advice))
+  })
+
+  it.each([
+    [false, 'updateLastUsed'], [true, 'updateLastUsed'],
+    [false, 'saveAccountCache'], [true, 'saveAccountCache']
+  ] as const)('keeps the fresh result with all=%s when %s fails', async (all, write) => {
+    storage.saveAccountCache(email, { cachedAt: snapshot.timestamp, ttl: 0, data: { ...snapshot, planType: 'old' } })
+    vi.spyOn(storage, write).mockImplementationOnce(() => { throw new Error('disk full') })
+    vi.mocked(fetchQuota).mockResolvedValueOnce(snapshot)
+
+    await quotaCommand({ all, json: true })
+
+    expect(output()).toEqual(all ? [{ email, isActive: true, status: 'success', snapshot }] : snapshot)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('disk full'))
+    expect(process.exitCode).toBe(exitCode)
+  })
+
+  it.each([false, true])('does not recreate an account removed during a query with all=%s', async all => {
+    vi.mocked(fetchQuota).mockImplementationOnce(async () => {
+      getAccountManager().removeAccount(email)
+      return snapshot
+    })
+
+    await quotaCommand({ all, json: true })
+
+    expect(existsSync(getAccountDir(email))).toBe(false)
+    expect(output()).toEqual(all ? [{ email, isActive: true, status: 'success', snapshot }] : snapshot)
+  })
+
+  it.each([0, 300])('reads the cache once and falls back only if needed with TTL %i', async ttl => {
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    storage.saveAccountCache(email, { cachedAt: new Date(now - 5000).toISOString(), ttl, data: snapshot })
+    const read = vi.spyOn(storage, 'loadAccountCache')
+    vi.mocked(fetchQuota).mockRejectedValueOnce(new Error('offline'))
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(read).toHaveBeenCalledOnce()
+    expect(fetchQuota).toHaveBeenCalledTimes(ttl === 0 ? 1 : 0)
+    expect(output()).toEqual([{ email, isActive: true, status: 'cached', cacheAge: 5, snapshot }])
+    expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('reports a complete outage without falling back to invalid or future timestamps', async () => {
+    getAccountManager().addAccount({ ...tokens, email: other }, other)
+    storage.saveAccountCache(email, { cachedAt: 'invalid', ttl: 300, data: snapshot })
+    storage.saveAccountCache(other, {
+      cachedAt: new Date(Date.now() + 60_000).toISOString(), ttl: 300, data: { ...snapshot, email: other }
+    })
+    vi.mocked(fetchQuota).mockRejectedValue(new Error('offline'))
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(fetchQuota).toHaveBeenCalledTimes(2)
+    expect(output()).toEqual(getAccountManager().getAccountEmails().map(address => ({
+      email: address, isActive: address === other, status: 'error', error: 'offline'
+    })))
+    expect(process.exitCode).toBe(1)
+  })
+
+  it('prints a single array and succeeds when only one refresh fails', async () => {
+    getAccountManager().addAccount({ ...tokens, email: other }, other)
+    const read = vi.spyOn(storage, 'loadAccountCache')
+    vi.mocked(fetchQuota).mockImplementation(async (_, manager) => {
+      if (manager?.getEmail() === other) throw new Error('offline')
+      return snapshot
+    })
+
+    await quotaCommand({ all: true, refresh: true, json: true })
+
+    expect(read).not.toHaveBeenCalled()
+    expect(output()).toEqual(expect.arrayContaining([
+      { email, isActive: false, status: 'success', snapshot },
+      { email: other, isActive: true, status: 'error', error: 'offline' }
+    ]))
+    expect(process.exitCode).toBe(exitCode)
+  })
+})

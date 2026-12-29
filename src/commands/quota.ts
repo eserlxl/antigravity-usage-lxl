@@ -3,11 +3,12 @@
  */
 
 import { fetchQuota, type QuotaMethod } from '../quota/service.js'
+import type { QuotaSnapshot } from '../quota/types.js'
 import { printQuotaTable, printQuotaJson } from '../quota/format.js'
 import { getTokenManager, getTokenManagerForAccount, type TokenManager } from '../google/token-manager.js'
-import { getAccountManager, saveCache, isCacheValid, loadCache, getCacheAge, updateLastUsed } from '../accounts/index.js'
+import { getAccountManager, saveCache, loadCache, updateLastUsed } from '../accounts/index.js'
 import { renderAllQuotaTable, type AllAccountsQuotaResult } from '../render/index.js'
-import { error as logError, debug, info } from '../core/logger.js'
+import { error as logError, debug, warn } from '../core/logger.js'
 import {
   NotLoggedInError,
   AuthenticationError,
@@ -27,6 +28,16 @@ interface QuotaOptions {
   account?: string
   refresh?: boolean
   allModels?: boolean
+}
+
+function cacheGoogleQuota(email: string | null, snapshot: QuotaSnapshot): void {
+  if (!email || snapshot.method !== 'google') return
+  try {
+    updateLastUsed(email)
+    saveCache(email, snapshot)
+  } catch (err) {
+    warn(`Could not update quota cache for ${email}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+  }
 }
 
 /**
@@ -49,11 +60,7 @@ async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
   try {
     debug('quota', `Fetching quota via ${method} method...`)
     const snapshot = await fetchQuota(method, tokenManager)
-
-    if (accountEmail && snapshot.method === 'google') {
-      updateLastUsed(accountEmail)
-      saveCache(accountEmail, snapshot)
-    }
+    cacheGoogleQuota(accountEmail, snapshot)
 
     if (options.json) {
       printQuotaJson(snapshot)
@@ -79,26 +86,22 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
   }
 
   if (options.refresh) {
-    info('🔄 Refreshing quota data for all accounts...\n')
+    console.error('🔄 Refreshing quota data for all accounts...\n')
   }
 
   async function fetchQuotaForAccount(email: string): Promise<AllAccountsQuotaResult> {
     const isActive = email === activeEmail
-    const cached = loadCache(email)
-    const matches = cached?.method === 'google' && (cached.email === undefined || cached.email === email)
+    const cache = options.refresh ? null : loadCache(email)
 
-    if (options.refresh || !matches || !isCacheValid(email)) {
+    if (!cache?.valid) {
       try {
         debug('quota', `Fetching fresh data for ${email}`)
         const snapshot = await fetchQuota('google', getTokenManagerForAccount(email))
-        if (snapshot.method === 'google') {
-          updateLastUsed(email)
-          saveCache(email, snapshot)
-        }
+        cacheGoogleQuota(email, snapshot)
         return { email, isActive, status: 'success', snapshot }
       } catch (err) {
         debug('quota', `Error fetching quota for ${email}:`, err)
-        if (!matches) {
+        if (!cache) {
           return {
             email,
             isActive,
@@ -110,7 +113,7 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
     }
 
     debug('quota', `Using cached data for ${email}`)
-    return { email, isActive, status: 'cached', snapshot: cached, cacheAge: getCacheAge(email) || 0 }
+    return { email, isActive, status: 'cached', snapshot: cache.snapshot, cacheAge: cache.age }
   }
 
   const results: AllAccountsQuotaResult[] = []
@@ -118,6 +121,10 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
   for (let i = 0; i < emails.length; i += batchSize) {
     const batch = emails.slice(i, i + batchSize)
     results.push(...await Promise.all(batch.map(fetchQuotaForAccount)))
+  }
+
+  if (results.every(result => result.status === 'error')) {
+    process.exitCode = 1
   }
 
   if (options.json) {
@@ -139,19 +146,19 @@ function handleQuotaError(err: unknown): never {
   // Local method specific errors
   if (err instanceof AntigravityNotRunningError) {
     logError(err.message)
-    console.log('\nTip: Make sure Antigravity is running in your IDE (VSCode, etc.)')
+    console.error('\nTip: Make sure Antigravity is running in your IDE (VSCode, etc.)')
     process.exit(1)
   }
 
   if (err instanceof LocalConnectionError) {
     logError(err.message)
-    console.log('\nTip: Try restarting your IDE or the Antigravity extension.')
+    console.error('\nTip: Try restarting your IDE or the Antigravity extension.')
     process.exit(1)
   }
 
   if (err instanceof PortDetectionError) {
     logError(err.message)
-    console.log('\nTip: This may happen if the Antigravity language server is still starting up.')
+    console.error('\nTip: This may happen if the Antigravity language server is still starting up.')
     process.exit(1)
   }
 
@@ -175,7 +182,7 @@ function handleQuotaError(err: unknown): never {
     logError(err.message)
     if (err.retryAfterMs) {
       const seconds = Math.ceil(err.retryAfterMs / 1000)
-      console.log(`Retry after ${seconds} seconds.`)
+      console.error(`Retry after ${seconds} seconds.`)
     }
     process.exit(1)
   }

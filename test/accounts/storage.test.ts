@@ -24,6 +24,7 @@ import {
   loadAccountTokens,
   saveAccountMetadata,
   loadAccountMetadata,
+  updateLastUsed,
   saveAccountCache,
   loadAccountCache,
   deleteAccount
@@ -35,6 +36,7 @@ vi.mock(import('node:fs'), async importOriginal => {
   const fs = await importOriginal()
   return {
     ...fs,
+    readFileSync: vi.fn(fs.readFileSync),
     writeFileSync: vi.fn(fs.writeFileSync),
     renameSync: vi.fn(fs.renameSync)
   }
@@ -145,7 +147,8 @@ describe('accounts/storage', () => {
     })
 
     it('should move the whole directory before reading the cache', () => {
-      const cache = { cachedAt: '2026-01-15T10:00:00Z', ttl: 300, data: null }
+      const cachedAt = '2026-01-15T10:00:00Z'
+      const cache = { cachedAt, ttl: 300, data: { timestamp: cachedAt, method: 'google', models: [] } }
       writeFileSync(join(dir, 'cache.json'), JSON.stringify(cache))
       expect(loadAccountCache(email)).toEqual(cache)
       expect(existsSync(dir)).toBe(false)
@@ -270,6 +273,20 @@ describe('accounts/storage', () => {
   })
 
   describe('saveAccountMetadata / loadAccountMetadata', () => {
+    it('does not recreate an account removed just after reading its metadata', () => {
+      const email = 'test@example.com'
+      const now = new Date().toISOString()
+      const metadata = { email, addedAt: now, lastUsed: now }
+      saveAccountMetadata(email, metadata)
+      vi.mocked(readFileSync).mockImplementationOnce(() => {
+        deleteAccount(email)
+        return JSON.stringify(metadata)
+      })
+
+      expect(() => updateLastUsed(email)).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+      expect(existsSync(getAccountDir(email))).toBe(false)
+    })
+
     it('should save and load metadata', () => {
       const metadata: AccountMetadata = {
         email: 'test@example.com',
@@ -284,6 +301,72 @@ describe('accounts/storage', () => {
       expect(loaded?.email).toBe('test@example.com')
       expect(loaded?.addedAt).toBe('2026-01-15T10:00:00Z')
       expect(loaded?.lastUsed).toBe('2026-01-15T11:00:00Z')
+    })
+  })
+
+  describe('loadAccountCache', () => {
+    const email = 'test@example.com'
+    const cachedAt = '2026-01-15T10:00:00Z'
+    const data = { timestamp: cachedAt, method: 'google', models: [] }
+    const group = { displayName: 'Group' }
+    const credits = { monthly: 100, available: 80, usedPercentage: 0.2, remainingPercentage: 0.8 }
+
+    beforeEach(() => {
+      ensureAccountDir(email)
+    })
+
+    function readCache(fields: object) {
+      writeFileSync(join(getAccountDir(email), 'cache.json'), JSON.stringify({ cachedAt, ttl: 300, data, ...fields }))
+      return loadAccountCache(email)
+    }
+
+    it.each([
+      { data: null }, { data: 'invalid' }, { data: {} }, { cachedAt: null }, { ttl: -1 }, { ttl: '300' },
+      { data: { ...data, models: {} } }, { data: { ...data, quotaGroups: {} } }
+    ])('ignores malformed cache fields %j', fields => {
+      expect(readCache(fields)).toBeNull()
+    })
+
+    it.each([
+      null, { label: 3 },
+      ...[-0.1, 1.1, '0.5', null].map(remainingPercentage => ({ label: 'Model', remainingPercentage }))
+    ])('rejects invalid model %j', model => {
+      expect(readCache({ data: { ...data, models: [model] } })).toBeNull()
+    })
+
+    it.each([
+      null, { displayName: 3, buckets: [] }, { ...group, buckets: null }
+    ])('rejects invalid group %j', invalid => {
+      expect(readCache({ data: { ...data, quotaGroups: [invalid] } })).toBeNull()
+    })
+
+    it.each([
+      null, { window: 'daily', remainingPercentage: 10 },
+      ...[undefined, -1, 101, '50'].map(remainingPercentage => ({ window: '5h', remainingPercentage }))
+    ])('rejects invalid bucket %j', bucket => {
+      const quotaGroups = [{ ...group, buckets: [bucket] }]
+      expect(readCache({ data: { ...data, quotaGroups } })).toBeNull()
+    })
+
+    it.each([
+      null, {}, { ...credits, monthly: '100' }, { ...credits, remainingPercentage: null }
+    ])('rejects invalid prompt credits %j', promptCredits => {
+      expect(readCache({ data: { ...data, promptCredits } })).toBeNull()
+    })
+
+    it('rejects non-finite prompt credits', () => {
+      const record = JSON.stringify({ cachedAt, ttl: 300, data: { ...data, promptCredits: credits } })
+      writeFileSync(join(getAccountDir(email), 'cache.json'), record.replace('"available":80', '"available":1e309'))
+      expect(loadAccountCache(email)).toBeNull()
+    })
+
+    it('accepts omitted model fractions and both ends of each percentage range', () => {
+      const models = [
+        { label: 'Unknown' }, { label: 'Empty', remainingPercentage: 0 }, { label: 'Full', remainingPercentage: 1 }
+      ]
+      const buckets = [{ window: '5h', remainingPercentage: 0 }, { window: 'weekly', remainingPercentage: 100 }]
+      const snapshot = { ...data, models, quotaGroups: [{ ...group, buckets }], promptCredits: credits }
+      expect(readCache({ data: snapshot })?.data).toEqual(snapshot)
     })
   })
 

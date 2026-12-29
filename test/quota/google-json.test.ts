@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getAccountManager, loadAccountMetadata, loadCache, saveAccountMetadata, saveCache, setActiveAccountEmail
+  getAccountManager, loadAccountCache, loadAccountMetadata, saveAccountMetadata, saveCache, setActiveAccountEmail
 } from '../../src/accounts/index.js'
 import { quotaCommand } from '../../src/commands/quota.js'
 import { getGlobalConfigPath } from '../../src/core/env.js'
@@ -39,6 +39,7 @@ async function runJsonCommand(summary: Response, codeAssist: LoadCodeAssistRespo
 }
 
 describe('quota --json with a saved Google account', () => {
+  const exitCode = process.exitCode
   const email = 'quota@example.com'
   const other = 'other@example.com'
   const past = '2020-01-01T00:00:00.000Z'
@@ -56,6 +57,7 @@ describe('quota --json with a saved Google account', () => {
   })
 
   afterEach(() => {
+    process.exitCode = exitCode
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resetTokenManager()
@@ -69,8 +71,8 @@ describe('quota --json with a saved Google account', () => {
     await quotaCommand({ json: true })
 
     expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({ method: 'local', email: ideEmail })
-    expect(loadCache(email)).toBeNull()
-    expect(loadCache(other)).toBeNull()
+    expect(loadAccountCache(email)).toBeNull()
+    expect(loadAccountCache(other)).toBeNull()
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
 
     await quotaCommand({ all: true, json: true })
@@ -92,17 +94,26 @@ describe('quota --json with a saved Google account', () => {
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
   })
 
-  it.each([{}, { email }])('uses Google cache with %j even after a failed refresh', async data => {
+  it.each([{}, { email }])('uses Google cache with %j only without --refresh', async data => {
+    const stdout = vi.mocked(console.log)
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
     const snapshot: QuotaSnapshot = { ...data, method: 'google', timestamp: past, models: [] }
     saveCache(email, snapshot)
 
     await quotaCommand({ all: true, json: true })
     expect(fetch).not.toHaveBeenCalled()
+    expect(stdout).toHaveBeenCalledOnce()
+    expect(JSON.parse(stdout.mock.calls[0][0])).toMatchObject([{ email, status: 'cached', snapshot }])
+    stdout.mockClear()
+
     vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
     await quotaCommand({ all: true, json: true, refresh: true })
 
     expect(fetch).toHaveBeenCalledOnce()
-    expect(JSON.parse(vi.mocked(console.log).mock.lastCall![0])).toMatchObject([{ email, status: 'cached', snapshot }])
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Refreshing'))
+    expect(stdout).toHaveBeenCalledOnce()
+    expect(JSON.parse(stdout.mock.calls[0][0])).toEqual([{ email, isActive: true, status: 'error', error: 'offline' }])
+    expect(process.exitCode).toBe(1)
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
   })
 
@@ -116,9 +127,9 @@ describe('quota --json with a saved Google account', () => {
     await quotaCommand({ json: true })
 
     expect(active).toHaveBeenCalledOnce()
-    expect(loadCache(email)).toMatchObject({ method: 'google', email })
+    expect(loadAccountCache(email)?.data).toMatchObject({ method: 'google', email })
     expect(loadAccountMetadata(email)?.lastUsed).not.toBe(past)
-    expect(loadCache(other)).toBeNull()
+    expect(loadAccountCache(other)).toBeNull()
     expect(getAccountManager().getActiveEmail()).toBe(other)
   })
 
@@ -129,7 +140,7 @@ describe('quota --json with a saved Google account', () => {
     await quotaCommand({ json: true })
 
     expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer legacy-access' })
-    expect(loadCache(email)).toBeNull()
+    expect(loadAccountCache(email)).toBeNull()
   })
 
   it('rejects an unknown --account before making a request', async () => {
@@ -140,6 +151,7 @@ describe('quota --json with a saved Google account', () => {
 
     expect(exit).toHaveBeenCalledWith(1)
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Account '${other}' not found`))
+    expect(console.log).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
     expect(detectAntigravityProcess).not.toHaveBeenCalled()
     expect(fetchQuotaAgy).not.toHaveBeenCalled()
@@ -159,18 +171,19 @@ describe('quota --json with a saved Google account', () => {
     const command = quotaCommand({ account: other, json: true })
     if (status === 200) {
       await command
-      expect(loadCache(other)?.email).toBe(other)
+      expect(loadAccountCache(other)?.data?.email).toBe(other)
       expect(loadAccountMetadata(other)?.lastUsed).not.toBe(past)
     } else {
       await expect(command).rejects.toThrow('exit')
-      expect(loadCache(other)).toBeNull()
+      expect(console.log).not.toHaveBeenCalled()
+      expect(loadAccountCache(other)).toBeNull()
       expect(loadAccountMetadata(other)?.lastUsed).toBe(past)
     }
 
     expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer other-access' })
     expect(readFileSync(getGlobalConfigPath(), 'utf8')).toBe(config)
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
-    expect(loadCache(email)).toBeNull()
+    expect(loadAccountCache(email)).toBeNull()
   })
 
   it('queries --all four at a time and keeps account order when the first request finishes late', async () => {
@@ -213,7 +226,7 @@ describe('quota --json with a saved Google account', () => {
 
     expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0]).method).toBe('agy')
     expect(fetch).not.toHaveBeenCalled()
-    expect(loadCache('quota@example.com')).toBeNull()
+    expect(loadAccountCache('quota@example.com')).toBeNull()
   })
 
   it.each([
@@ -224,7 +237,7 @@ describe('quota --json with a saved Google account', () => {
 
     expect(detectAntigravityProcess).not.toHaveBeenCalled()
     expect(fetchQuotaAgy).not.toHaveBeenCalled()
-    expect(loadCache('quota@example.com')?.method).toBe('google')
+    expect(loadAccountCache('quota@example.com')?.data?.method).toBe('google')
   })
 
   it('reports an agy failure only when explicitly selected and does not fall back', async () => {

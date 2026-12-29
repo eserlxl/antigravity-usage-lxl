@@ -18,7 +18,7 @@ import {
   getActiveAccountEmail, 
   setActiveAccountEmail 
 } from './config.js'
-import { loadCacheWithMeta } from './cache.js'
+import { loadCache } from './cache.js'
 import type { StoredTokens } from '../quota/types.js'
 import type { 
   AccountInfo, 
@@ -120,13 +120,13 @@ export class AccountManager {
     
     return emails.map(email => {
       const metadata = loadAccountMetadata(email)
-      const cache = loadCacheWithMeta(email)
+      const cache = loadCache(email)
       const status = this.getAccountStatus(email)
       
       // Extract credits from cache if available
       let cachedCredits: { used: number; limit: number } | null = null
-      if (cache?.data?.promptCredits) {
-        const pc = cache.data.promptCredits
+      if (cache?.valid && cache.snapshot.promptCredits) {
+        const pc = cache.snapshot.promptCredits
         cachedCredits = {
           used: pc.monthly - pc.available,
           limit: pc.monthly

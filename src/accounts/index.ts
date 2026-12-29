@@ -33,11 +33,8 @@ export {
 
 // Cache operations
 export {
-  isCacheValid,
-  getCacheAge,
   saveCache,
   loadCache,
-  loadCacheWithMeta,
   invalidateCache
 } from './cache.js'
 

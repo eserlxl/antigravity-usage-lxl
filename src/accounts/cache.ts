@@ -9,38 +9,29 @@ import type { QuotaSnapshot } from '../quota/types.js'
 import type { CachedQuota } from './types.js'
 
 /**
- * Check if cache is valid for an account
+ * A stale snapshot can still be used if a normal quota request fails.
  */
-export function isCacheValid(email: string): boolean {
+export function loadCache(email: string): { snapshot: QuotaSnapshot; valid: boolean; age: number } | null {
   const cache = loadAccountCache(email)
-  
-  if (!cache || !cache.data) {
-    debug('cache', `No valid cache for ${email}`)
-    return false
-  }
-  
-  const cachedAt = new Date(cache.cachedAt).getTime()
-  const ttlMs = cache.ttl * 1000
-  const now = Date.now()
-  
-  const isValid = (now - cachedAt) < ttlMs
-  debug('cache', `Cache for ${email} is ${isValid ? 'valid' : 'stale'}`)
-  
-  return isValid
-}
+  if (cache?.data?.method !== 'google') return null
+  const snapshot = cache.data
+  if (snapshot.email !== undefined && snapshot.email !== email) return null
 
-/**
- * Get cache age in seconds
- */
-export function getCacheAge(email: string): number | null {
-  const cache = loadAccountCache(email)
-  
-  if (!cache) {
-    return null
+  const cachedAt = Date.parse(cache.cachedAt)
+  const now = Date.now()
+  if (!Number.isFinite(cachedAt) || cachedAt > now) return null
+
+  const hasReset = ({ resetTime }: { resetTime?: string }) => {
+    if (typeof resetTime !== 'string') return false
+    const reset = Date.parse(resetTime)
+    return reset > cachedAt && reset <= now
   }
-  
-  const cachedAt = new Date(cache.cachedAt).getTime()
-  return Math.floor((Date.now() - cachedAt) / 1000)
+  const ageMs = now - cachedAt
+  const valid = ageMs < cache.ttl * 1000 &&
+    !snapshot.models.some(hasReset) &&
+    !snapshot.quotaGroups?.some(group => group.buckets.some(hasReset))
+  debug('cache', `Cache for ${email} is ${valid ? 'valid' : 'stale'}`)
+  return { snapshot, valid, age: Math.floor(ageMs / 1000) }
 }
 
 /**
@@ -57,21 +48,6 @@ export function saveCache(email: string, data: QuotaSnapshot): void {
   
   saveAccountCache(email, cache)
   debug('cache', `Cached quota for ${email}, TTL: ${ttl}s`)
-}
-
-/**
- * Load cached quota data
- */
-export function loadCache(email: string): QuotaSnapshot | null {
-  const cache = loadAccountCache(email)
-  return cache?.data || null
-}
-
-/**
- * Load cache with metadata
- */
-export function loadCacheWithMeta(email: string): CachedQuota | null {
-  return loadAccountCache(email)
 }
 
 /**

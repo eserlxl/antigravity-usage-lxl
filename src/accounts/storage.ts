@@ -214,7 +214,8 @@ export function updateLastUsed(email: string): void {
   const metadata = loadAccountMetadata(email)
   if (metadata) {
     metadata.lastUsed = new Date().toISOString()
-    saveAccountMetadata(email, metadata)
+    // A concurrent logout may have removed the directory since the read.
+    writeJsonAtomic(join(getAccountDir(email), 'metadata.json'), metadata, 0o600)
   }
 }
 
@@ -226,7 +227,7 @@ export function updateLastUsed(email: string): void {
  * Save cached quota for an account
  */
 export function saveAccountCache(email: string, cache: CachedQuota): void {
-  ensureAccountDir(email)
+  migrateAccountDirs()
   const path = join(getAccountDir(email), 'cache.json')
   
   debug('accounts-storage', `Saving cache for ${email}`)
@@ -246,7 +247,35 @@ export function loadAccountCache(email: string): CachedQuota | null {
   
   try {
     const content = readFileSync(path, 'utf-8')
-    return JSON.parse(content) as CachedQuota
+    const cache: CachedQuota = JSON.parse(content)
+    if (typeof cache?.cachedAt !== 'string' || !Number.isFinite(cache.ttl) || cache.ttl < 0) return null
+
+    const data = cache.data
+    if (!Array.isArray(data?.models)) return null
+    for (const model of data.models) {
+      if (typeof model?.label !== 'string') return null
+      const value = model.remainingPercentage
+      if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) return null
+    }
+
+    if (data.quotaGroups !== undefined) {
+      if (!Array.isArray(data.quotaGroups)) return null
+      for (const group of data.quotaGroups) {
+        if (typeof group?.displayName !== 'string' || !Array.isArray(group.buckets)) return null
+        for (const bucket of group.buckets) {
+          if (bucket?.window !== '5h' && bucket?.window !== 'weekly') return null
+          const value = bucket.remainingPercentage
+          if (!Number.isFinite(value) || value < 0 || value > 100) return null
+        }
+      }
+    }
+
+    const credits = data.promptCredits
+    if (credits !== undefined && (
+      !Number.isFinite(credits?.available) || !Number.isFinite(credits?.monthly) ||
+      !Number.isFinite(credits?.usedPercentage) || !Number.isFinite(credits?.remainingPercentage)
+    )) return null
+    return cache
   } catch (err) {
     debug('accounts-storage', `Failed to parse cache for ${email}`, err)
     return null

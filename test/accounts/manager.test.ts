@@ -233,6 +233,24 @@ describe('accounts/manager', () => {
   })
 
   describe('getAccountSummaries', () => {
+    it('shows credits only from a fresh cache for the account', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      manager.addAccount(createTestTokens(email), email)
+      const cachedAt = new Date().toISOString()
+      const data = {
+        method: 'google' as const, email, timestamp: cachedAt, models: [],
+        promptCredits: { monthly: 100, available: 75, usedPercentage: 0.25, remainingPercentage: 0.75 }
+      }
+
+      storage.saveAccountCache(email, { cachedAt, ttl: 300, data })
+      expect(manager.getAccountSummaries()[0].cachedCredits).toEqual({ used: 25, limit: 100 })
+      storage.saveAccountCache(email, { cachedAt, ttl: 0, data })
+      expect(manager.getAccountSummaries()[0].cachedCredits).toBeNull()
+      storage.saveAccountCache(email, { cachedAt, ttl: 300, data: { ...data, email: 'other@example.com' } })
+      expect(manager.getAccountSummaries()[0].cachedCredits).toBeNull()
+    })
+
     it('should return summaries for all accounts', () => {
       const manager = getAccountManager()
       manager.addAccount(createTestTokens('user1@example.com'), 'user1@example.com')

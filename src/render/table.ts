@@ -124,7 +124,8 @@ function formatQuotaRemainingBar(remainingPercentage: number | undefined): strin
   const filledChar = '█'
   const emptyChar = '░'
 
-  if (remainingPercentage === undefined) {
+  if (remainingPercentage === undefined || !Number.isFinite(remainingPercentage) ||
+      remainingPercentage < 0 || remainingPercentage > 100) {
     return `${emptyChar.repeat(width)} N/A`
   }
 
@@ -146,7 +147,7 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, 
     const buckets = snapshot.quotaGroups.flatMap(group => group.buckets)
     const minimum = (window: string) => {
       const values = buckets.filter(b => b.window === window).map(b => b.remainingPercentage)
-      return values.length ? Math.min(...values) : undefined
+      return values.length ? values.reduce((min, value) => Math.min(min, value)) : undefined
     }
     const fiveHour = minimum('5h')
     const weekly = minimum('weekly')
@@ -159,7 +160,7 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, 
 
   const models = snapshot?.models?.filter(m => allModels || !m.isAutocompleteOnly) ?? []
   const values = models.map(m => m.remainingPercentage).filter(value => value !== undefined)
-  const minimum = values.length ? Math.min(...values) * 100 : undefined
+  const minimum = values.length ? values.reduce((min, value) => Math.min(min, value)) * 100 : undefined
   let fiveHour = '-'
   let sortValue = minimum ?? -1
   if (minimum === undefined && models.some(m => m.isExhausted)) {
@@ -281,7 +282,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 }
 
 function formatCacheAge(seconds: number | undefined): string {
-  if (seconds === undefined) return '?'
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '?'
   if (seconds < 60) return `${seconds}s`
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
   return `${Math.floor(seconds / 3600)}h`

@@ -83,6 +83,29 @@ describe('renderAllQuotaTable', () => {
     ])
   })
 
+  it('shows unknown values for invalid percentages and cache ages', () => {
+    const table = rows([
+      { ...account('old@example.com', [1.5]), status: 'cached', cacheAge: -1 },
+      account('bad@example.com', [], [group('Test', -20, Infinity)])
+    ], 100)
+
+    expect(table.slice(1)).toEqual([
+      ['old@example.com', 'Cached (?)', '-', '░░░░░░░░░░ N/A', '-'],
+      ['bad@example.com', 'GOOGLE', '-', '░░░░░░░░░░ N/A', '░░░░░░░░░░ N/A']
+    ])
+  })
+
+  it('handles more cached models and buckets than fit in a function argument list', () => {
+    const models = account('models@example.com', [0.5])
+    models.snapshot!.models = Array(200_000).fill(models.snapshot!.models[0])
+    const largeGroup = group('Test', 80, 40)
+    largeGroup.buckets = Array(200_000).fill(largeGroup.buckets[0])
+
+    const table = rows([models, account('weekly@example.com', [], [largeGroup])], 100)
+    expect(table[1][3]).toContain('50%')
+    expect(table[2][4]).toContain('40%')
+  })
+
   it('preserves the original header, model minimum and ordering without groups', () => {
     expect(rows([account('a@example.com', [0.6], []), account('b@example.com', [1, 0.2])])).toEqual([
       ['Account', 'Source', 'Credits', 'Quota Remaining'],
