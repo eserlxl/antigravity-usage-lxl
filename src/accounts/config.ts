@@ -2,40 +2,75 @@
  * Global configuration management
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { getGlobalConfigPath } from '../core/env.js'
-import { debug } from '../core/logger.js'
+import { writeJsonAtomic } from '../core/files.js'
+import { debug, warn } from '../core/logger.js'
 import { DEFAULT_CONFIG, type GlobalConfig } from './types.js'
+
+const warnedConfigs = new Set<string>()
+
+function validateConfig(path: string, config: Partial<GlobalConfig>): void {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`Invalid config in ${path}`)
+  }
+
+  const { activeAccount = null, preferences = DEFAULT_CONFIG.preferences } = config
+  if (activeAccount !== null && typeof activeAccount !== 'string') {
+    throw new Error(`Invalid activeAccount in ${path}`)
+  }
+  if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)) {
+    throw new Error(`Invalid preferences in ${path}`)
+  }
+  const { cacheTTL } = preferences
+  if (cacheTTL !== undefined && (!Number.isFinite(cacheTTL) || cacheTTL < 0)) {
+    throw new Error(`Invalid cacheTTL in ${path}`)
+  }
+}
+
+function readConfig(path: string): GlobalConfig {
+  let config: Partial<GlobalConfig>
+  try {
+    config = JSON.parse(readFileSync(path, 'utf-8'))
+  } catch (err) {
+    // A dangling symlink also gives ENOENT, but must not be replaced.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' && !lstatSync(path, { throwIfNoEntry: false })) {
+      debug('config', 'No config file found, using defaults')
+      return structuredClone(DEFAULT_CONFIG)
+    }
+    throw new Error(`Cannot read config file ${path}`, { cause: err })
+  }
+
+  validateConfig(path, config)
+  return {
+    ...DEFAULT_CONFIG,
+    ...config,
+    preferences: { ...DEFAULT_CONFIG.preferences, ...config.preferences }
+  }
+}
 
 /**
  * Load global config from disk
  */
 export function loadConfig(): GlobalConfig {
   const path = getGlobalConfigPath()
-  
-  if (!existsSync(path)) {
-    debug('config', 'No config file found, using defaults')
-    return { ...DEFAULT_CONFIG }
-  }
-  
   try {
-    const content = readFileSync(path, 'utf-8')
-    const config = JSON.parse(content) as Partial<GlobalConfig>
-    
-    // Merge with defaults to ensure all fields exist
-    return {
-      ...DEFAULT_CONFIG,
-      ...config,
-      preferences: {
-        ...DEFAULT_CONFIG.preferences,
-        ...config.preferences
-      }
-    }
+    return readConfig(path)
   } catch (err) {
-    debug('config', 'Failed to parse config, using defaults', err)
-    return { ...DEFAULT_CONFIG }
+    if (!warnedConfigs.has(path)) {
+      warnedConfigs.add(path)
+      warn(`${(err as Error).message}, using defaults`)
+    }
+    return structuredClone(DEFAULT_CONFIG)
   }
+}
+
+function writeConfig(path: string, config: GlobalConfig): void {
+  validateConfig(path, config)
+  mkdirSync(dirname(path), { recursive: true })
+  debug('config', `Saving config to ${path}`)
+  writeJsonAtomic(path, config, 0o600)
 }
 
 /**
@@ -43,15 +78,8 @@ export function loadConfig(): GlobalConfig {
  */
 export function saveConfig(config: GlobalConfig): void {
   const path = getGlobalConfigPath()
-  const dir = dirname(path)
-  
-  // Ensure directory exists
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true })
-  }
-  
-  debug('config', `Saving config to ${path}`)
-  writeFileSync(path, JSON.stringify(config, null, 2))
+  readConfig(path)
+  writeConfig(path, config)
 }
 
 /**
@@ -66,9 +94,10 @@ export function getActiveAccountEmail(): string | null {
  * Set the active account email
  */
 export function setActiveAccountEmail(email: string | null): void {
-  const config = loadConfig()
+  const path = getGlobalConfigPath()
+  const config = readConfig(path)
   config.activeAccount = email
-  saveConfig(config)
+  writeConfig(path, config)
 }
 
 /**

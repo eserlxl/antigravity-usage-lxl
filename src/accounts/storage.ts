@@ -10,11 +10,11 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
-  writeFileSync
+  statSync
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { getAccountsDir, getAccountDir } from '../core/env.js'
+import { writeJsonAtomic } from '../core/files.js'
 import { debug, warn } from '../core/logger.js'
 import type { StoredTokens } from '../quota/types.js'
 import type { AccountMetadata, CachedQuota } from './types.js'
@@ -123,7 +123,7 @@ export function saveAccountTokens(email: string, tokens: StoredTokens): void {
   const path = join(getAccountDir(email), 'tokens.json')
   
   debug('accounts-storage', `Saving tokens for ${email}`)
-  writeFileSync(path, JSON.stringify(tokens, null, 2), { mode: 0o600 })
+  writeJsonAtomic(path, tokens, 0o600)
 }
 
 /**
@@ -159,7 +159,7 @@ export function saveAccountMetadata(email: string, metadata: AccountMetadata): v
   const path = join(getAccountDir(email), 'metadata.json')
   
   debug('accounts-storage', `Saving metadata for ${email}`)
-  writeFileSync(path, JSON.stringify(metadata, null, 2), { mode: 0o600 })
+  writeJsonAtomic(path, metadata, 0o600)
 }
 
 /**
@@ -205,7 +205,7 @@ export function saveAccountCache(email: string, cache: CachedQuota): void {
   const path = join(getAccountDir(email), 'cache.json')
   
   debug('accounts-storage', `Saving cache for ${email}`)
-  writeFileSync(path, JSON.stringify(cache, null, 2))
+  writeJsonAtomic(path, cache, 0o600)
 }
 
 /**

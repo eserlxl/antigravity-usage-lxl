@@ -3,7 +3,16 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { getAccountsDir, getAccountDir, getConfigDir } from '../../src/core/env.js'
 import {
@@ -15,11 +24,21 @@ import {
   loadAccountTokens,
   saveAccountMetadata,
   loadAccountMetadata,
+  saveAccountCache,
   loadAccountCache,
   deleteAccount
 } from '../../src/accounts/storage.js'
 import type { StoredTokens } from '../../src/quota/types.js'
 import type { AccountMetadata } from '../../src/accounts/types.js'
+
+vi.mock(import('node:fs'), async importOriginal => {
+  const fs = await importOriginal()
+  return {
+    ...fs,
+    writeFileSync: vi.fn(fs.writeFileSync),
+    renameSync: vi.fn(fs.renameSync)
+  }
+})
 
 describe('accounts/storage', () => {
   describe('ensureAccountsDir', () => {
@@ -148,6 +167,53 @@ describe('accounts/storage', () => {
       expect(loadAccountTokens(email)?.accessToken).toBe('existing')
       expect(loadAccountTokens(oldName)?.accessToken).toBe('original')
       expect(warning).toHaveBeenCalledOnce()
+    })
+  })
+
+  describe('atomic saves', () => {
+    const email = 'test@example.com'
+    const tokens = { accessToken: 'old', refreshToken: 'refresh', expiresAt: 123456789 }
+
+    it.each(['write', 'rename'])('should keep the original tokens and clean up after a failed %s', step => {
+      saveAccountTokens(email, tokens)
+      const dir = getAccountDir(email)
+      const path = join(dir, 'tokens.json')
+      const original = readFileSync(path)
+
+      if (step === 'write') {
+        vi.mocked(writeFileSync).mockImplementationOnce(file => {
+          fs.writeFileSync(file, 'partial')
+          throw new Error('write failed')
+        })
+      } else {
+        vi.mocked(renameSync).mockImplementationOnce(() => {
+          throw new Error('rename failed')
+        })
+      }
+
+      expect(() => saveAccountTokens(email, { ...tokens, accessToken: 'new' })).toThrow(`${step} failed`)
+      expect(readFileSync(path)).toEqual(original)
+      expect(readdirSync(dir)).toEqual(['tokens.json'])
+    })
+
+    it.runIf(process.platform === 'linux')('should replace each account file with a private file', () => {
+      ensureAccountDir(email)
+      const now = new Date().toISOString()
+      const saves = [
+        ['tokens.json', () => saveAccountTokens(email, tokens)],
+        ['metadata.json', () => saveAccountMetadata(email, { email, addedAt: now, lastUsed: now })],
+        ['cache.json', () => saveAccountCache(email, { cachedAt: now, ttl: 300, data: null })]
+      ] as const
+
+      for (const [file, save] of saves) {
+        const path = join(getAccountDir(email), file)
+        writeFileSync(path, '{}')
+        const original = statSync(path)
+        save()
+        const updated = statSync(path)
+        expect(updated.ino).not.toBe(original.ino)
+        expect(updated.mode & 0o777).toBe(0o600)
+      }
     })
   })
 
