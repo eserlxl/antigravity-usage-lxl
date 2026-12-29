@@ -86,16 +86,12 @@ export class ConnectClient {
         }
       })
       
-      if (response) {
-        debug('connect-client', `Got response from ${endpoint}`)
-        return this.parseUserStatus(response)
-      }
+      debug('connect-client', `Got response from ${endpoint}`)
+      return this.parseUserStatus(response)
     } catch (err) {
-      debug('connect-client', `Connect RPC call failed: ${err}`)
+      debug('connect-client', 'Connect RPC call failed', err)
       throw new Error(`Failed to fetch user status: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }
-    
-    throw new Error('Could not fetch user status from Connect RPC endpoint')
   }
 
   async retrieveUserQuotaSummary(): Promise<RetrieveUserQuotaSummaryResponse> {
@@ -181,20 +177,18 @@ export class ConnectClient {
    * Parse raw API response into ConnectUserStatus
    */
   private parseUserStatus(response: unknown): ConnectUserStatus {
-    debug('connect-client', 'Raw response:', JSON.stringify(response, null, 2))
-    
-    const status: ConnectUserStatus = {
-      raw: response
-    }
-    
-    if (typeof response !== 'object' || response === null) {
-      return status
-    }
-    
+    debug('connect-client', 'Raw response:', response)
+
     const data = response as Record<string, unknown>
-    
-    // The actual response is nested under 'userStatus'
-    const userStatus = (data.userStatus as Record<string, unknown>) || data
+    const userStatus = (data?.userStatus === undefined ? data : data.userStatus) as Record<string, unknown>
+    if (typeof userStatus !== 'object' || userStatus === null || Array.isArray(userStatus)) {
+      throw new Error('Invalid user status response')
+    }
+    if (data.isAuthenticated === false || userStatus.isAuthenticated === false) {
+      throw new Error('Local user is not authenticated')
+    }
+
+    const status: ConnectUserStatus = { raw: response }
     
     // Extract email from userStatus
     if ('email' in userStatus && typeof userStatus.email === 'string') {

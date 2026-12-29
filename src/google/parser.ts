@@ -62,7 +62,7 @@ function parsePromptCredits(response: LoadCodeAssistResponse): PromptCreditsInfo
   const monthly = response.planInfo?.monthlyPromptCredits
   const available = response.availablePromptCredits
 
-  if (monthly === undefined || available === undefined) {
+  if (typeof monthly !== 'number' || typeof available !== 'number') {
     return undefined
   }
 
@@ -70,19 +70,20 @@ function parsePromptCredits(response: LoadCodeAssistResponse): PromptCreditsInfo
   const usedPercentage = monthly > 0 ? used / monthly : 0
   const remainingPercentage = monthly > 0 ? available / monthly : 0
 
-  return {
+  const credits = {
     available,
     monthly,
     usedPercentage,
     remainingPercentage
   }
+  return Object.values(credits).every(Number.isFinite) ? credits : undefined
 }
 
 export function parseQuotaGroups(summary: RetrieveUserQuotaSummaryResponse): QuotaGroupSummaryInfo[] {
   if (!Array.isArray(summary?.groups)) {
     throw new Error('Invalid quota group summary')
   }
-  return summary.groups.map(parseQuotaGroup)
+  return summary.groups.map(parseQuotaGroup).filter(group => group.buckets.length > 0)
 }
 
 function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
@@ -96,7 +97,7 @@ function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
   return {
     displayName: group.displayName,
     description: group.description,
-    buckets: (group.buckets ?? []).map(bucket => {
+    buckets: (group.buckets ?? []).flatMap(bucket => {
       // Proto3 may omit the fraction when a bucket is exhausted.
       const { remainingFraction: fraction = 0, resetTime } = bucket
       if (
@@ -108,6 +109,10 @@ function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
         (resetTime !== undefined && (typeof resetTime !== 'string' || isNaN(Date.parse(resetTime))))
       ) {
         throw new Error('Invalid quota bucket')
+      }
+      if (bucket.window !== '5h' && bucket.window !== 'weekly') {
+        debug('parser', `Skipping unsupported quota window: ${bucket.window}`)
+        return []
       }
       return {
         bucketId: bucket.bucketId,
@@ -143,7 +148,7 @@ function shouldShowModel(modelId: string, model: ModelInfo): boolean {
     return false
   }
   // Only show models with quota info
-  if (!model.quotaInfo) {
+  if (!model?.quotaInfo) {
     return false
   }
   return true
@@ -164,7 +169,7 @@ export function parseQuotaSnapshot(
   const planType = codeAssistResponse.planInfo?.planType
 
   // Models is now an object keyed by model ID
-  const modelsMap = modelsResponse.models || {}
+  const modelsMap = modelsResponse?.models || {}
   const models: ModelQuotaInfo[] = []
 
   for (const [modelId, modelInfo] of Object.entries(modelsMap)) {

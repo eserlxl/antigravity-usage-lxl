@@ -45,7 +45,7 @@ function mockResponse(body: unknown, statusCode = 200) {
   request.mockImplementationOnce((_, callback) => {
     const response = Object.assign(new EventEmitter(), { statusCode })
     callback(response)
-    response.emit('data', JSON.stringify(body))
+    response.emit('data', typeof body === 'string' ? body : JSON.stringify(body))
     response.emit('end')
     return Object.assign(new EventEmitter(), { write, end: vi.fn() })
   })
@@ -53,6 +53,8 @@ function mockResponse(body: unknown, statusCode = 200) {
 }
 
 describe('quota service', () => {
+  const google = vi.mocked(cloudCodeModule.CloudCodeClient.prototype)
+
   beforeEach(() => {
     vi.resetAllMocks()
     vi.stubEnv('PATH', homedir())
@@ -63,13 +65,9 @@ describe('quota service', () => {
       isLoggedIn: vi.fn().mockReturnValue(true),
       getValidAccessToken: vi.fn().mockResolvedValue('mock-token')
     } as any)
-    vi.mocked(cloudCodeModule.CloudCodeClient).mockImplementation(function() {
-      return {
-        loadCodeAssist: vi.fn().mockResolvedValue({}),
-        fetchAvailableModels: vi.fn().mockResolvedValue({}),
-        retrieveUserQuotaSummary: vi.fn().mockResolvedValue({ groups: [] })
-      } as any
-    })
+    google.loadCodeAssist.mockResolvedValue({})
+    google.fetchAvailableModels.mockResolvedValue(fixture.fetchAvailableModels)
+    google.retrieveUserQuotaSummary.mockResolvedValue({ groups: [] })
 
     vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue({
       pid: 123,
@@ -100,6 +98,54 @@ describe('quota service', () => {
       expect(localModule.detectAntigravityProcess).not.toHaveBeenCalled()
       expect(fetchQuotaAgy).not.toHaveBeenCalled()
       expect(result.method).toBe('google')
+      expect(debug).toHaveBeenCalledWith('service', 'Code assist response received', {})
+      expect(debug).toHaveBeenCalledWith('service', 'Models response received', fixture.fetchAvailableModels)
+    })
+
+    it('starts the Google summary before models settle and keeps it when models fail', async () => {
+      const modelsSettled = vi.fn()
+      google.fetchAvailableModels.mockImplementationOnce(async () => {
+        await Promise.resolve()
+        modelsSettled()
+        throw new Error('Models unavailable')
+      })
+      google.retrieveUserQuotaSummary.mockResolvedValueOnce(fixture.retrieveUserQuotaSummary)
+
+      const result = await fetchQuota('google')
+
+      expect(google.retrieveUserQuotaSummary).toHaveBeenCalledBefore(modelsSettled)
+      expect(result.quotaGroups?.[0].buckets[0].remainingPercentage).toBe(43)
+    })
+
+    it('keeps zero available credits when both Google quota requests fail', async () => {
+      google.loadCodeAssist.mockResolvedValueOnce({ planInfo: { monthlyPromptCredits: 100 }, availablePromptCredits: 0 })
+      google.fetchAvailableModels.mockRejectedValueOnce(new Error('Models unavailable'))
+      google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
+
+      await expect(fetchQuota('google')).resolves.toMatchObject({ promptCredits: { available: 0, monthly: 100 } })
+    })
+
+    it('rethrows the first Google error when both requests fail without credits', async () => {
+      const failure = new Error('Models unavailable')
+      google.fetchAvailableModels.mockRejectedValueOnce(failure)
+      google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
+
+      await expect(fetchQuota('google')).rejects.toBe(failure)
+    })
+
+    it('rethrows the Google summary error when the models have no figures', async () => {
+      const failure = new Error('Summary unavailable')
+      google.fetchAvailableModels.mockResolvedValueOnce({ models: { gemini: { quotaInfo: {} } } })
+      google.retrieveUserQuotaSummary.mockRejectedValueOnce(failure)
+
+      await expect(fetchQuota('google')).rejects.toBe(failure)
+    })
+
+    it('accepts a model that is reported as exhausted without a fraction', async () => {
+      google.fetchAvailableModels.mockResolvedValueOnce({ models: { gemini: { quotaInfo: { isExhausted: true } } } })
+      google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
+
+      await expect(fetchQuota('google')).resolves.toMatchObject({ models: [{ isExhausted: true }] })
     })
 
     it.each(['google', 'auto'] as const)('uses the supplied manager for Google in %s mode', async method => {
@@ -193,6 +239,44 @@ describe('quota service', () => {
     }
     const gemini = { name: 'Gemini Models', description: 'Models within this group: Gemini Neon', buckets: [weekly] }
 
+    it.each([
+      ['<html>Not the IDE</html>', /invalid user status/i],
+      [[], /invalid user status/i],
+      [{ userStatus: { isAuthenticated: false, planStatus: fixture.loadCodeAssist } }, /not authenticated/i],
+      [{ isAuthenticated: false, userStatus: { planStatus: fixture.loadCodeAssist } }, /not authenticated/i],
+      [{}, /no quota/i]
+    ] as const)('rejects unusable local status %j with a reason', async (status, reason) => {
+      request.mockReset()
+      mockResponse(status)
+      mockResponse({ response: { groups: [] } })
+
+      await expect(fetchQuota('local')).rejects.toThrow(reason)
+      expect(fetchQuotaAgy).not.toHaveBeenCalled()
+    })
+
+    it('tries agy when the IDE lists a model without a figure', async () => {
+      request.mockReset()
+      mockResponse({ cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini' }] } })
+      mockResponse({ response: { groups: [] } })
+      fakeAgy(printUsage([gemini]))
+
+      await expect(fetchQuota()).resolves.toMatchObject({ method: 'agy' })
+    })
+
+    it('keeps a local summary when prompt credit percentages overflow', async () => {
+      request.mockReset()
+      const planStatus = { planInfo: { monthlyPromptCredits: Number.MIN_VALUE }, availablePromptCredits: 1 }
+      mockResponse({ planStatus })
+      mockResponse({ response: fixture.retrieveUserQuotaSummary })
+
+      const result = await fetchQuota()
+
+      expect(result.method).toBe('local')
+      expect(result.quotaGroups?.[0].buckets[0].remainingPercentage).toBe(43)
+      expect(result.promptCredits).toBeUndefined()
+      expect(debug).toHaveBeenCalledWith('connect-client', 'Raw response:', { planStatus })
+    })
+
     it('uses agy after local fails even without a Google login', async () => {
       vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
       vi.mocked(tokenManagerModule.getTokenManager().isLoggedIn).mockReturnValue(false)
@@ -234,6 +318,8 @@ describe('quota service', () => {
       ['wrong command', printUsage([gemini], 'SUCCESS', 'other')],
       ['wrong shape', printUsage('invalid')],
       ['empty groups', printUsage([])],
+      ['empty buckets', printUsage([{ ...gemini, buckets: [] }])],
+      ['unsupported window', printUsage([{ ...gemini, buckets: [{ ...weekly, window: 'hourly' }] }])],
       ['invalid bucket', printUsage([{ ...gemini, buckets: [{ ...weekly, reset_time: 'invalid' }] }])]
     ])('falls back to Google after agy fails with %s', async (_, script) => {
       vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
@@ -245,6 +331,22 @@ describe('quota service', () => {
       expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalledAfter(vi.mocked(fetchQuotaAgy))
       expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.any(Error))
       expect(result.method).toBe('google')
+    })
+
+    it('explains why agy failed when it returned a group without buckets', async () => {
+      fakeAgy(printUsage([{ name: gemini.name }]))
+
+      await expect(fetchQuota('agy')).rejects.toThrow(/agy usage --json.*no quota/i)
+      expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
+    })
+
+    it('uses the error message when agy stderr contains only a newline', async () => {
+      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(Object.assign(new Error('Command failed'), { stderr: '\n' }))
+
+      await fetchQuota()
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('agy: Command failed'))
     })
 
     it('says why it had to use Google', async () => {

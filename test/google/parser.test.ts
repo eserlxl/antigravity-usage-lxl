@@ -2,12 +2,50 @@
  * Tests for quota parser
  */
 
-import { describe, it, expect } from 'vitest'
-import { parseQuotaSnapshot } from '../../src/google/parser.js'
+import { describe, it, expect, vi } from 'vitest'
+import { debug } from '../../src/core/logger.js'
+import { parseQuotaGroups, parseQuotaSnapshot } from '../../src/google/parser.js'
 import type { LoadCodeAssistResponse, FetchAvailableModelsResponse } from '../../src/google/cloudcode.js'
 import fixture from '../fixtures/google-quota.json'
 
+vi.mock('../../src/core/logger.js')
+
+describe('parseQuotaGroups', () => {
+  const group = fixture.retrieveUserQuotaSummary.groups[0]
+  const hourly = { ...group.buckets[0], window: 'hourly' }
+
+  it('skips unsupported windows and drops groups with no usable buckets', () => {
+    const groups = parseQuotaGroups({ groups: [
+      { displayName: 'Empty' },
+      { displayName: 'Hourly', buckets: [hourly] },
+      { ...group, buckets: [hourly, ...group.buckets] }
+    ] })
+
+    expect(groups.map(group => group.buckets.map(bucket => bucket.window))).toEqual([['weekly', '5h']])
+    expect(debug).toHaveBeenCalledWith('parser', expect.stringContaining('hourly'))
+  })
+
+  it('still rejects malformed buckets with an unsupported window', () => {
+    const buckets = [{ ...hourly, resetTime: 'invalid' }]
+    expect(() => parseQuotaGroups({ groups: [{ ...group, buckets }] })).toThrow('Invalid quota bucket')
+  })
+})
+
 describe('parseQuotaSnapshot', () => {
+  it.each([
+    [NaN, 100], [20, Infinity], [null, 100], [20, '100'], [1, Number.MIN_VALUE]
+  ])('omits invalid prompt credits (%s available, %s monthly)', (availablePromptCredits, monthlyPromptCredits) => {
+    const response = { availablePromptCredits, planInfo: { monthlyPromptCredits } } as LoadCodeAssistResponse
+
+    expect(parseQuotaSnapshot(response, {}).promptCredits).toBeUndefined()
+  })
+
+  it.each(['null', '{"models":{"gemini":null}}'])('keeps credits for an empty model response %s', body => {
+    const snapshot = parseQuotaSnapshot(fixture.loadCodeAssist, JSON.parse(body))
+
+    expect(snapshot.promptCredits?.available).toBe(150)
+  })
+
   it('keeps group percentages within range when the service returns an out-of-range fraction', () => {
     const group = fixture.retrieveUserQuotaSummary.groups[0]
     const buckets = [-0.1, 1.1].map(remainingFraction => ({ ...group.buckets[0], remainingFraction }))

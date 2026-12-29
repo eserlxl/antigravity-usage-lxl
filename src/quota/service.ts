@@ -4,11 +4,7 @@
 
 import { debug, warn } from '../core/logger.js'
 import { getTokenManager, type TokenManager } from '../google/token-manager.js'
-import {
-  CloudCodeClient,
-  type FetchAvailableModelsResponse,
-  type RetrieveUserQuotaSummaryResponse
-} from '../google/cloudcode.js'
+import { CloudCodeClient } from '../google/cloudcode.js'
 import { parseQuotaGroups, parseQuotaSnapshot } from '../google/parser.js'
 import { extractProjectId } from '../google/oauth.js'
 import { 
@@ -29,6 +25,22 @@ import type { QuotaSnapshot } from './types.js'
 
 export type QuotaMethod = QuotaSnapshot['method'] | 'auto'
 
+function requireQuota(snapshot: QuotaSnapshot, failure?: unknown): QuotaSnapshot {
+  const { quotaGroups, models, promptCredits } = snapshot
+  if (promptCredits) {
+    const { available, monthly, usedPercentage, remainingPercentage } = promptCredits
+    if ([available, monthly, usedPercentage, remainingPercentage].every(Number.isFinite)) return snapshot
+    delete snapshot.promptCredits
+  }
+  if (
+    quotaGroups?.some(group => group.buckets.length > 0) ||
+    models.some(model => Number.isFinite(model.remainingPercentage) || model.isExhausted === true)
+  ) {
+    return snapshot
+  }
+  throw failure ?? new Error(`No quota data returned by ${snapshot.method}`)
+}
+
 export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: TokenManager): Promise<QuotaSnapshot> {
   if (method === 'local') return fetchQuotaLocal()
   if (method === 'google') return fetchQuotaGoogle(tokenManager)
@@ -47,12 +59,12 @@ export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: To
   }
 
   try {
-    return await fetchQuotaAgy()
+    return requireQuota(await fetchQuotaAgy())
   } catch (err) {
     agyError = err
     debug('service', 'agy method failed', err)
     if (method === 'agy') {
-      throw new Error('`agy usage --json` failed. Check that agy is installed and you are signed in.')
+      throw new Error(`\`agy usage --json\` failed: ${firstLine(err)}\nCheck that agy is installed and you are signed in.`)
     }
   }
 
@@ -68,7 +80,7 @@ export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: To
 /** A failed command says why on stderr; its message only repeats the command. */
 function firstLine(err: unknown): string {
   const { stderr, message } = err as Error & { stderr?: string }
-  return (stderr || message).trim().split('\n')[0]
+  return (stderr?.trim() || message.trim()).split('\n')[0]
 }
 
 /**
@@ -82,7 +94,7 @@ async function fetchQuotaGoogle(tokenManager = getTokenManager()): Promise<Quota
   
   // Fetch code assist (this one usually works)
   const codeAssistResponse = await client.loadCodeAssist()
-  debug('service', 'Code assist response received', JSON.stringify(codeAssistResponse))
+  debug('service', 'Code assist response received', codeAssistResponse)
   
   // Save project ID to token storage for future use
   if (codeAssistResponse?.cloudaicompanionProject) {
@@ -93,26 +105,26 @@ async function fetchQuotaGoogle(tokenManager = getTokenManager()): Promise<Quota
     }
   }
   
-  // Try to fetch models, but it might fail with 403
-  let modelsResponse: FetchAvailableModelsResponse = {}
-  try {
-    modelsResponse = await client.fetchAvailableModels()
-    debug('service', 'Models response received', JSON.stringify(modelsResponse))
-  } catch (err) {
-    debug('service', 'Failed to fetch models (might need different permissions)', err)
-    // Continue without models - we'll still show prompt credits
+  const results = await Promise.allSettled([
+    client.fetchAvailableModels(),
+    client.retrieveUserQuotaSummary()
+  ])
+  const [models, summary] = results
+  if (models.status === 'fulfilled') {
+    debug('service', 'Models response received', models.value)
+  } else {
+    debug('service', 'Failed to fetch models (might need different permissions)', models.reason)
   }
-  
-  let quotaSummary: RetrieveUserQuotaSummaryResponse | undefined
-  try {
-    quotaSummary = await client.retrieveUserQuotaSummary()
-  } catch (err) {
-    debug('service', 'Quota group summary unavailable', err)
+  if (summary.status === 'rejected') {
+    debug('service', 'Quota group summary unavailable', summary.reason)
   }
-  const snapshot = parseQuotaSnapshot(codeAssistResponse, modelsResponse, email, quotaSummary)
-  
-  debug('service', 'Quota snapshot created')
-  return snapshot
+  const snapshot = parseQuotaSnapshot(
+    codeAssistResponse,
+    models.status === 'fulfilled' ? models.value : {},
+    email,
+    summary.status === 'fulfilled' ? summary.value : undefined
+  )
+  return requireQuota(snapshot, results.find(result => result.status === 'rejected')?.reason)
 }
 
 /**
@@ -166,6 +178,5 @@ async function fetchQuotaLocal(): Promise<QuotaSnapshot> {
     debug('service', 'Quota group summary unavailable', err)
   }
 
-  debug('service', 'Local quota snapshot created')
-  return snapshot
+  return requireQuota(snapshot)
 }

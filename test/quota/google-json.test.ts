@@ -28,8 +28,14 @@ vi.mock('../../src/local/index.js', () => ({ detectAntigravityProcess: vi.fn(asy
 vi.mock('../../src/quota/agy.js')
 
 const expectedModels = [
-  { label: 'Claude Sonnet', remainingPercentage: 0, isExhausted: true, resetTime: '2028-04-02T16:00:00Z' },
-  { label: 'Gemini 4 Flash', remainingPercentage: 0.375, isExhausted: false, resetTime: '2028-04-02T15:00:00Z' }
+  {
+    modelId: 'claude-sonnet', label: 'Claude Sonnet', remainingPercentage: 0,
+    isExhausted: true, resetTime: '2028-04-02T16:00:00Z'
+  },
+  {
+    modelId: 'gemini-4-flash', label: 'Gemini 4 Flash', remainingPercentage: 0.375,
+    isExhausted: false, resetTime: '2028-04-02T15:00:00Z'
+  }
 ]
 
 async function runJsonCommand(summary: Response, codeAssist: LoadCodeAssistResponse = fixture.loadCodeAssist) {
@@ -60,7 +66,9 @@ describe('quota --json with a saved Google account', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(fetchQuotaAgy).mockRejectedValue(new Error('agy unavailable'))
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})))
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      Response.json(url.endsWith(':fetchAvailableModels') ? fixture.fetchAvailableModels : {})
+    ))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     saveTokens(tokens)
     saveAccountMetadata(email, { email, addedAt: past, lastUsed: past })
@@ -75,7 +83,7 @@ describe('quota --json with a saved Google account', () => {
 
   it.each([other, email])('keeps IDE quota for %s out of the Google cache and --all', async ideEmail => {
     vi.spyOn(quotaService, 'fetchQuota').mockResolvedValueOnce({
-      method: 'local', email: ideEmail, timestamp: past, models: [], planType: 'IDE'
+      method: 'local', email: ideEmail, timestamp: past, models: expectedModels, planType: 'IDE'
     })
 
     await quotaCommand({ json: true })
@@ -94,7 +102,7 @@ describe('quota --json with a saved Google account', () => {
   it.each([
     { method: 'local' }, { method: 'agy' }, { method: 'google', email: other }
   ] as const)('ignores a cached %j even when Google fails', async data => {
-    saveCache(email, { ...data, timestamp: past, models: [] })
+    saveCache(email, { ...data, timestamp: past, models: expectedModels })
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))
 
     await quotaCommand({ all: true, json: true })
@@ -107,7 +115,7 @@ describe('quota --json with a saved Google account', () => {
   it.each([{}, { email }])('uses Google cache with %j only without --refresh', async data => {
     const stdout = vi.mocked(console.log)
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const snapshot: QuotaSnapshot = { ...data, method: 'google', timestamp: past, models: [] }
+    const snapshot: QuotaSnapshot = { ...data, method: 'google', timestamp: past, models: expectedModels }
     saveCache(email, snapshot)
 
     await quotaCommand({ all: true, json: true })
@@ -124,6 +132,21 @@ describe('quota --json with a saved Google account', () => {
     expect(stdout).toHaveBeenCalledOnce()
     expect(JSON.parse(stdout.mock.calls[0][0])).toEqual([{ email, isActive: true, status: 'error', error: 'offline' }])
     expect(process.exitCode).toBe(1)
+    expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
+  })
+
+  it('preserves the Google cache when a refresh returns no figures', async () => {
+    const snapshot: QuotaSnapshot = { email, method: 'google', timestamp: past, models: expectedModels }
+    saveCache(email, snapshot)
+    vi.mocked(fetch).mockImplementation(async () => Response.json({}))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await quotaCommand({ all: true, json: true, refresh: true })
+
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([
+      { email, status: 'error', error: expect.stringMatching(/no quota/i) }
+    ])
+    expect(loadAccountCache(email)?.data).toEqual(snapshot)
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
   })
 
@@ -305,7 +328,8 @@ describe('quota --json with a saved Google account', () => {
     let started = 0
     let firstBatch = 0
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      if (!url.endsWith(':loadCodeAssist')) return Response.json({})
+      if (url.endsWith(':fetchAvailableModels')) return Response.json(fixture.fetchAvailableModels)
+      if (!url.endsWith(':loadCodeAssist')) return Response.json({ groups: [] })
       started++
       if (started === 1) {
         await new Promise<void>(resolve => setImmediate(resolve))
@@ -328,7 +352,9 @@ describe('quota --json with a saved Google account', () => {
   it.each(['auto', 'agy'] as const)('does not cache an agy snapshot with -m %s', async method => {
     vi.mocked(fetchQuotaAgy).mockResolvedValueOnce({
       method: 'agy', timestamp: new Date().toISOString(), models: [],
-      quotaGroups: [{ displayName: 'Gemini Models', buckets: [] }]
+      quotaGroups: [{ displayName: 'Gemini Models', buckets: [
+        { bucketId: 'gemini-weekly', displayName: 'Weekly', window: 'weekly', remainingPercentage: 43 }
+      ] }]
     })
 
     await quotaCommand({ json: true, method })
@@ -356,7 +382,7 @@ describe('quota --json with a saved Google account', () => {
     await expect(quotaCommand({ json: true, method: 'agy' })).rejects.toThrow('exit')
 
     expect(exit).toHaveBeenCalledWith(1)
-    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('agy usage --json'))
+    expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/agy usage --json.*agy unavailable/))
     expect(fetchQuotaAgy).toHaveBeenCalledOnce()
     expect(detectAntigravityProcess).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
@@ -395,7 +421,7 @@ describe('quota --json with a saved Google account', () => {
   })
 
   it('prints the model snapshot when the summary request fails', async () => {
-    const { snapshot } = await runJsonCommand(new Response(null, { status: 403 }))
+    const { snapshot } = await runJsonCommand(new Response(null, { status: 403 }), {})
 
     expect(snapshot).toMatchObject({ method: 'google', models: expectedModels })
     expect(snapshot).not.toHaveProperty('quotaGroups')

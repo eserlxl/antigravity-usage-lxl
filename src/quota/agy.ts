@@ -8,7 +8,7 @@ const execFileAsync = promisify(execFile)
 interface AgyGroup {
   name: string
   description?: string
-  buckets: {
+  buckets?: {
     id: string
     name: string
     description?: string
@@ -36,10 +36,10 @@ export async function fetchQuotaAgy(timeout = 15_000): Promise<QuotaSnapshot> {
   }
 
   const quotaGroups = parseQuotaGroups({
-    groups: groups.map(group => ({
-      displayName: group.name,
-      description: group.description,
-      buckets: group.buckets.map(bucket => ({
+    groups: groups.map(({ name, description, buckets = [] }) => ({
+      displayName: name,
+      description,
+      buckets: buckets.map(bucket => ({
         bucketId: bucket.id,
         displayName: bucket.name,
         description: bucket.description,
