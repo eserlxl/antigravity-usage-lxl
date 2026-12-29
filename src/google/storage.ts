@@ -17,6 +17,7 @@ import {
 import {
   saveAccountTokens,
   loadAccountTokens,
+  parseStoredTokens,
   deleteAccount,
   accountExists
 } from '../accounts/storage.js'
@@ -82,8 +83,8 @@ export function loadTokens(): StoredTokens | null {
   
   try {
     const content = readFileSync(legacyPath, 'utf-8')
-    const tokens = JSON.parse(content) as StoredTokens
-    debug('storage', 'Tokens loaded successfully from legacy path')
+    const tokens = parseStoredTokens(content)
+    if (tokens) debug('storage', 'Tokens loaded successfully from legacy path')
     return tokens
   } catch (err) {
     debug('storage', 'Failed to parse tokens file', err)

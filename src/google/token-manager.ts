@@ -9,17 +9,16 @@ import { loadTokens, saveTokens, hasTokens } from './storage.js'
 import { refreshAccessToken } from './oauth.js'
 import { debug } from '../core/logger.js'
 import { NotLoggedInError, TokenRefreshError } from '../core/errors.js'
+import { getActiveAccountEmail } from '../accounts/config.js'
 import { 
-  getActiveAccountEmail,
+  getTokenStatus,
   loadAccountTokens,
   saveAccountTokens,
   accountExists,
   updateLastUsed
-} from '../accounts/index.js'
+} from '../accounts/storage.js'
+import type { AccountStatus } from '../accounts/types.js'
 import type { StoredTokens } from '../quota/types.js'
-
-// Refresh token 5 minutes before expiry
-const EXPIRY_BUFFER_MS = 5 * 60 * 1000
 
 /**
  * Token manager class for handling authentication
@@ -48,14 +47,13 @@ export class TokenManager {
     }
   }
   
-  /**
-   * Check if user is logged in (has tokens)
-   */
+  getStatus(): AccountStatus {
+    const exists = this.accountEmail ? accountExists(this.accountEmail) : hasTokens()
+    return getTokenStatus(exists ? this.tokens : null)
+  }
+
   isLoggedIn(): boolean {
-    if (this.accountEmail) {
-      return accountExists(this.accountEmail) && this.tokens !== null
-    }
-    return hasTokens() && this.tokens !== null
+    return this.getStatus() !== 'invalid'
   }
   
   /**
@@ -102,8 +100,7 @@ export class TokenManager {
    * Check if token is expired or about to expire
    */
   isTokenExpired(): boolean {
-    if (!this.tokens) return true
-    return Date.now() >= this.tokens.expiresAt - EXPIRY_BUFFER_MS
+    return getTokenStatus(this.tokens) !== 'valid'
   }
   
   /**

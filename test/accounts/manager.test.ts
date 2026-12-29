@@ -2,10 +2,11 @@
  * Tests for account manager
  */
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AccountManager, getAccountManager } from '../../src/accounts/manager.js'
+import * as storage from '../../src/accounts/storage.js'
 import { getAccountsDir } from '../../src/core/env.js'
 import type { StoredTokens } from '../../src/quota/types.js'
 
@@ -18,6 +19,7 @@ const createTestTokens = (email: string): StoredTokens => ({
 
 describe('accounts/manager', () => {
   afterEach(() => {
+    vi.restoreAllMocks()
     AccountManager.resetInstance()
   })
 
@@ -43,10 +45,8 @@ describe('accounts/manager', () => {
 
       expect(manager.getAccountEmails().sort()).toEqual([plus, underscore])
       for (const email of [plus, underscore]) {
-        expect(manager.getAccountInfo(email)).toMatchObject({
-          tokens: { accessToken: `access-${email}` },
-          metadata: { email }
-        })
+        expect(manager.getAccountInfo(email)?.tokens?.accessToken).toBe(`access-${email}`)
+        expect(storage.loadAccountMetadata(email)?.email).toBe(email)
       }
     })
 
@@ -164,6 +164,17 @@ describe('accounts/manager', () => {
   })
 
   describe('getAccountStatus', () => {
+    it('should keep a token with no refresh token valid until expiry', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      const tokens = { ...createTestTokens(email), refreshToken: '', expiresAt: Date.now() + 240_000 }
+      manager.addAccount(tokens, email)
+      expect(manager.getAccountStatus(email)).toBe('valid')
+
+      storage.saveAccountTokens(email, { ...tokens, expiresAt: Date.now() })
+      expect(manager.getAccountStatus(email)).toBe('invalid')
+    })
+
     it('should return valid for fresh tokens', () => {
       const manager = getAccountManager()
       manager.addAccount(createTestTokens('test@example.com'), 'test@example.com')
@@ -187,6 +198,23 @@ describe('accounts/manager', () => {
     it('should return invalid for non-existent account', () => {
       const manager = getAccountManager()
       expect(manager.getAccountStatus('nonexistent@example.com')).toBe('invalid')
+    })
+  })
+
+  describe('getAccountInfo', () => {
+    it('should derive status from one token read without loading metadata or cache', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      const tokens = { ...createTestTokens(email), expiresAt: Date.now() + 240_000 }
+      manager.addAccount(tokens, email)
+      const loadTokens = vi.spyOn(storage, 'loadAccountTokens')
+      const loadMetadata = vi.spyOn(storage, 'loadAccountMetadata')
+      const loadCache = vi.spyOn(storage, 'loadAccountCache')
+
+      expect(manager.getAccountInfo(email)).toEqual({ email, isActive: true, tokens, status: 'expired' })
+      expect(loadTokens).toHaveBeenCalledOnce()
+      expect(loadMetadata).not.toHaveBeenCalled()
+      expect(loadCache).not.toHaveBeenCalled()
     })
   })
 

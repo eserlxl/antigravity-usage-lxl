@@ -7,6 +7,7 @@ import {
   listAccountEmails, 
   loadAccountTokens, 
   saveAccountTokens,
+  getTokenStatus,
   loadAccountMetadata,
   saveAccountMetadata,
   accountExists,
@@ -25,9 +26,6 @@ import type {
   AccountStatus, 
   AccountSummary 
 } from './types.js'
-
-// Refresh token 5 minutes before expiry
-const EXPIRY_BUFFER_MS = 5 * 60 * 1000
 
 /**
  * Account Manager - singleton class for managing multiple accounts
@@ -91,23 +89,7 @@ export class AccountManager {
    * Get account status
    */
   getAccountStatus(email: string): AccountStatus {
-    const tokens = loadAccountTokens(email)
-    
-    if (!tokens) {
-      return 'invalid'
-    }
-    
-    // Check if token is expired
-    const now = Date.now()
-    if (now >= tokens.expiresAt - EXPIRY_BUFFER_MS) {
-      // Expired, but might have refresh token
-      if (tokens.refreshToken) {
-        return 'expired'  // Can be refreshed
-      }
-      return 'invalid'
-    }
-    
-    return 'valid'
+    return getTokenStatus(loadAccountTokens(email))
   }
   
   /**
@@ -120,17 +102,12 @@ export class AccountManager {
     
     const activeEmail = getActiveAccountEmail()
     const tokens = loadAccountTokens(email)
-    const metadata = loadAccountMetadata(email)
-    const cache = loadCacheWithMeta(email)
-    const status = this.getAccountStatus(email)
     
     return {
       email,
       isActive: email === activeEmail,
       tokens,
-      metadata,
-      cache,
-      status
+      status: getTokenStatus(tokens)
     }
   }
   

@@ -36,7 +36,8 @@ export function doctorCommand(): void {
   console.log('🔐 Authentication')
   console.log('─'.repeat(40))
   
-  if (!tokenManager.isLoggedIn()) {
+  const status = tokenManager.getStatus()
+  if (status === 'invalid') {
     console.log('  Status: Not logged in')
     console.log()
     console.log('  💡 Run `antigravity-usage login` to authenticate.')
@@ -50,9 +51,8 @@ export function doctorCommand(): void {
     
     const expiresAt = tokenManager.getExpiresAt()
     if (expiresAt) {
-      const isExpired = tokenManager.isTokenExpired()
       console.log(`  Token expires: ${expiresAt.toLocaleString()}`)
-      console.log(`  Token valid: ${isExpired ? 'No (needs refresh)' : 'Yes'}`)
+      console.log(`  Token valid: ${status === 'expired' ? 'No (needs refresh)' : 'Yes'}`)
     }
   }
   

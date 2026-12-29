@@ -26,7 +26,8 @@ function showSingleAccountStatus(email?: string): void {
   console.log('📍 Antigravity Usage Status')
   console.log('─'.repeat(40))
   
-  if (!tokenManager.isLoggedIn()) {
+  const status = tokenManager.getStatus()
+  if (status === 'invalid') {
     warn('Not logged in')
     console.log()
     info('Run `antigravity-usage login` to authenticate.')
@@ -36,9 +37,8 @@ function showSingleAccountStatus(email?: string): void {
   
   const accountEmail = tokenManager.getEmail()
   const expiresAt = tokenManager.getExpiresAt()
-  const isExpired = tokenManager.isTokenExpired()
   
-  console.log(`✅ Logged in: Yes`)
+  console.log(`${status === 'expired' ? '⚠️' : '✅'} Logged in: Yes`)
   
   if (accountEmail) {
     console.log(`📧 Email: ${maskEmail(accountEmail)}`)
@@ -46,8 +46,8 @@ function showSingleAccountStatus(email?: string): void {
   
   if (expiresAt) {
     const expiryStr = expiresAt.toLocaleString()
-    const status = isExpired ? ' (expired/expiring soon)' : ''
-    console.log(`⏰ Token expires: ${expiryStr}${status}`)
+    const suffix = status === 'expired' ? ' (expired/expiring soon)' : ''
+    console.log(`⏰ Token expires: ${expiryStr}${suffix}`)
   }
   
   // Debug mode shows more detail
@@ -87,7 +87,7 @@ function showAllAccountsStatus(): void {
   }
   
   const table = new Table({
-    head: ['Account', 'Logged In', 'Token Expiry'],
+    head: ['Account', 'Status', 'Token Expiry'],
     style: {
       head: ['cyan'],
       border: ['gray']
@@ -100,30 +100,12 @@ function showAllAccountsStatus(): void {
     const isActive = email === activeEmail
     const nameDisplay = isActive ? `${email} [*]` : email
     
-    if (tokenManager.isLoggedIn()) {
-      const expiresAt = tokenManager.getExpiresAt()
-      const isExpired = tokenManager.isTokenExpired()
-      
-      let expiryDisplay = '-'
-      if (expiresAt) {
-        expiryDisplay = expiresAt.toLocaleString()
-        if (isExpired) {
-          expiryDisplay = `⚠️ ${expiryDisplay}`
-        }
-      }
-      
-      table.push([
-        nameDisplay,
-        '✅',
-        expiryDisplay
-      ])
-    } else {
-      table.push([
-        nameDisplay,
-        '❌',
-        'Invalid or missing'
-      ])
-    }
+    const status = tokenManager.getStatus()
+    table.push([
+      nameDisplay,
+      status === 'valid' ? '✅' : status === 'expired' ? '⚠️' : '❌',
+      status === 'invalid' ? 'Invalid or missing' : tokenManager.getExpiresAt()?.toLocaleString() ?? '-'
+    ])
   }
   
   console.log(table.toString())

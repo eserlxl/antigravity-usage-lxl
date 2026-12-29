@@ -124,7 +124,7 @@ describe('accounts/storage', () => {
     beforeEach(() => {
       dir = join(getAccountsDir(), oldName)
       mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'tokens.json'), JSON.stringify({ email, accessToken: 'original' }))
+      writeFileSync(join(dir, 'tokens.json'), JSON.stringify({ email, accessToken: 'original', expiresAt: 123 }))
     })
 
     afterEach(() => {
@@ -160,7 +160,7 @@ describe('accounts/storage', () => {
       const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const target = join(getAccountsDir(), 'name%2Bteam@example.com')
       mkdirSync(target)
-      writeFileSync(join(target, 'tokens.json'), JSON.stringify({ email, accessToken: 'existing' }))
+      writeFileSync(join(target, 'tokens.json'), JSON.stringify({ email, accessToken: 'existing', expiresAt: 123 }))
 
       expect(accountExists(oldName)).toBe(true)
       expect(warning).toHaveBeenCalledOnce()
@@ -218,6 +218,33 @@ describe('accounts/storage', () => {
   })
 
   describe('saveAccountTokens / loadAccountTokens', () => {
+    it.each([
+      '{}',
+      '[]',
+      '{"expiresAt":123}',
+      '{"accessToken":"","expiresAt":123}',
+      '{"accessToken":42,"expiresAt":123}',
+      '{"accessToken":"a","refreshToken":null,"expiresAt":123}',
+      '{"accessToken":"a","refreshToken":false,"expiresAt":123}',
+      '{"accessToken":"a"}',
+      '{"accessToken":"a","expiresAt":"123"}',
+      '{"accessToken":"a","expiresAt":1e309}'
+    ])('should reject invalid tokens %s', content => {
+      const email = 'test@example.com'
+      ensureAccountDir(email)
+      writeFileSync(join(getAccountDir(email), 'tokens.json'), content)
+      expect(loadAccountTokens(email)).toBeNull()
+    })
+
+    it('should default an absent refresh token and omit non-string optional fields', () => {
+      const email = 'test@example.com'
+      ensureAccountDir(email)
+      writeFileSync(join(getAccountDir(email), 'tokens.json'), JSON.stringify({
+        accessToken: 'a', expiresAt: 0, email: 42, projectId: {}
+      }))
+      expect(loadAccountTokens(email)).toStrictEqual({ accessToken: 'a', refreshToken: '', expiresAt: 0 })
+    })
+
     it('should save and load tokens', () => {
       const tokens: StoredTokens = {
         accessToken: 'test-access-token',

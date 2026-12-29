@@ -55,9 +55,7 @@ export interface CachedQuota {
 export interface AccountInfo {
   email: string
   isActive: boolean
-  metadata: AccountMetadata | null
   tokens: StoredTokens | null
-  cache: CachedQuota | null
   status: AccountStatus
 }
 

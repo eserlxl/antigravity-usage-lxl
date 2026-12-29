@@ -17,7 +17,7 @@ import { getAccountsDir, getAccountDir } from '../core/env.js'
 import { writeJsonAtomic } from '../core/files.js'
 import { debug, warn } from '../core/logger.js'
 import type { StoredTokens } from '../quota/types.js'
-import type { AccountMetadata, CachedQuota } from './types.js'
+import type { AccountMetadata, AccountStatus, CachedQuota } from './types.js'
 
 const migratedDirs = new Set<string>()
 
@@ -115,6 +115,31 @@ export function listAccountEmails(): string[] {
 // Token operations
 // ============================================================
 
+const EXPIRY_BUFFER_MS = 5 * 60 * 1000
+
+export function getTokenStatus(tokens: StoredTokens | null): AccountStatus {
+  if (!tokens) return 'invalid'
+
+  const now = Date.now()
+  if (tokens.refreshToken) {
+    return now >= tokens.expiresAt - EXPIRY_BUFFER_MS ? 'expired' : 'valid'
+  }
+  return now >= tokens.expiresAt ? 'invalid' : 'valid'
+}
+
+export function parseStoredTokens(content: string): StoredTokens | null {
+  const { accessToken, refreshToken = '', expiresAt, email, projectId } = JSON.parse(content) ?? {}
+  if (typeof accessToken !== 'string' || !accessToken ||
+      typeof refreshToken !== 'string' || !Number.isFinite(expiresAt)) {
+    return null
+  }
+
+  const tokens: StoredTokens = { accessToken, refreshToken, expiresAt }
+  if (typeof email === 'string') tokens.email = email
+  if (typeof projectId === 'string') tokens.projectId = projectId
+  return tokens
+}
+
 /**
  * Save tokens for an account
  */
@@ -140,7 +165,7 @@ export function loadAccountTokens(email: string): StoredTokens | null {
   
   try {
     const content = readFileSync(path, 'utf-8')
-    return JSON.parse(content) as StoredTokens
+    return parseStoredTokens(content)
   } catch (err) {
     debug('accounts-storage', `Failed to parse tokens for ${email}`, err)
     return null
