@@ -7,6 +7,8 @@ import { promisify } from 'util'
 import { debug } from '../core/logger.js'
 
 const execAsync = promisify(exec)
+// The commands have no pipe or redirection, so that killing the shell ends them too.
+const LIMITS = { timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024 } as const
 
 /**
  * Discovers which ports a process is listening on
@@ -64,12 +66,13 @@ async function discoverPortsOnMacOS(pid: number): Promise<number[]> {
 async function discoverPortsOnLinux(pid: number): Promise<number[]> {
   try {
     // Try ss first (modern)
-    const { stdout } = await execAsync(`ss -tlnp | grep "pid=${pid},"`, { timeout: 5000 })
+    const { stdout } = await execAsync('ss -tlnp', LIMITS)
     
     const ports: number[] = []
     const lines = stdout.split('\n')
     
     for (const line of lines) {
+      if (!line.includes(`pid=${pid},`)) continue
       // Format: State Recv-Q Send-Q Local Address:Port Peer Address:Port Process
       const match = line.match(/:(\d+)\s/)
       if (match) {
@@ -98,7 +101,7 @@ async function discoverPortsOnLinux(pid: number): Promise<number[]> {
  */
 async function discoverPortsOnLinuxNetstat(pid: number): Promise<number[]> {
   try {
-    const { stdout } = await execAsync('netstat -tlnp 2>/dev/null', { timeout: 5000, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await execAsync('netstat -tlnp', LIMITS)
     
     const ports: number[] = []
     const lines = stdout.split('\n')

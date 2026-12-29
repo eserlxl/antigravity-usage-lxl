@@ -150,6 +150,19 @@ describe('quota service', () => {
       await expect(fetchQuota('google')).resolves.toMatchObject({ models: [{ isExhausted: true }] })
     })
 
+    it('dates Google figures before the requests, because a limit can reset during them', async () => {
+      vi.useFakeTimers({ now: Date.parse('2026-01-01T10:00:00Z'), toFake: ['Date'] })
+      try {
+        google.fetchAvailableModels.mockImplementationOnce(async () => {
+          vi.setSystemTime(Date.parse('2026-01-01T10:00:05Z'))
+          return fixture.fetchAvailableModels
+        })
+        expect((await fetchQuota('google')).timestamp).toBe('2026-01-01T10:00:00.000Z')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('does not read the account files while the IDE answers', async () => {
       const getManager = vi.fn()
       await expect(fetchQuota('auto', getManager)).resolves.toMatchObject({ method: 'local' })

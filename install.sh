@@ -82,24 +82,24 @@ rollback() {
 # Wrapped in main so bash has read the whole script before we replace its clone.
 main() {
   local repo="${ANTIGRAVITY_USAGE_REPO:-https://github.com/eserlxl/antigravity-usage-lxl.git}"
-  local version
+  local version kept
 
   mkdir -p "$prefix/share"
   if [[ ! -e "$dir" && -d "$old/.git" ]]; then
     mv -T "$old" "$dir"
-  elif [ -e "$old" ]; then
-    # A killed run can leave both. It had built and checked the new clone before moving it into place.
-    if ! (cd "$dir" && check_version node dist/index.js); then
-      echo "error: review the previous backup at $old before retrying" >&2
-      return 1
-    fi
-    rm -rf "$old"
   fi
 
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 1' INT TERM
   tmp="$(mktemp -d "$dir.tmp.XXXXXX")"
   prepare
+
+  # A killed run can leave a backup. It may be the only working version, so it is kept.
+  if [ -e "$old" ]; then
+    kept="$old.$(date +%s)"
+    mv -T "$old" "$kept"
+    echo "kept the backup of an earlier run: $kept" >&2
+  fi
 
   trap rollback EXIT
   if [ -d "$dir" ]; then
@@ -116,10 +116,12 @@ main() {
   if [ "$previous" = antigravity-usage ]; then
     npm uninstall -g --prefix "$prefix" antigravity-usage --no-audit --no-fund
   fi
+  # npm can be killed between removing that package and its command.
+  if [[ ! -e "$bin" && "$(readlink "$bin")" == ../lib/node_modules/antigravity-usage/* ]]; then rm "$bin"; fi
   link_and_check
   trap - EXIT INT TERM
-  # A leftover that cannot be deleted must not block the next update.
-  if [ -d "$old" ]; then mv -T "$old" "$tmp"; fi
+  # The update is complete, even if the old version cannot be deleted.
+  if [ -d "$old" ]; then mv -T "$old" "$tmp" || true; fi
   rm -rf "$tmp" || true
   echo "antigravity-usage $version installed, linked to $dir"
 }

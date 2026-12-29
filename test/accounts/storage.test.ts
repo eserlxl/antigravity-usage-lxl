@@ -342,7 +342,7 @@ describe('accounts/storage', () => {
 
     it.each([
       { version: undefined }, { data: null }, { data: 'invalid' }, { data: {} }, { cachedAt: null }, { ttl: -1 }, { ttl: '300' },
-      { data: { ...data, models: {} } }, { data: { ...data, quotaGroups: {} } }
+      { data: { ...data, models: {} } }, { data: { ...data, timestamp: { toString: null } } }, { data: { ...data, quotaGroups: {} } }
     ])('ignores malformed cache fields %j', fields => {
       expect(readCache(fields)).toBeNull()
     })

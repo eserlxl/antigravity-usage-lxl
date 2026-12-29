@@ -146,7 +146,8 @@ export interface RenderOptions {
 
 function quotaColumns(snapshot: QuotaSnapshot | undefined, allModels?: boolean) {
   if (snapshot?.quotaGroups?.length) {
-    const buckets = quotaGroupRows(snapshot, allModels).flatMap(row => row.groups.flatMap(group => group.buckets))
+    const groups = new Set(quotaGroupRows(snapshot, allModels).flatMap(row => row.groups))
+    const buckets = [...groups].flatMap(group => group.buckets)
     const fiveHour = lowestBucket(buckets, '5h')?.remainingPercentage
     const weekly = lowestBucket(buckets, 'weekly')?.remainingPercentage
     return {

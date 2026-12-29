@@ -34,9 +34,10 @@ git clone https://github.com/eserlxl/antigravity-usage-lxl.git ~/antigravity-usa
 ~/antigravity-usage-new/install.sh
 ```
 
-It updates the clone in `~/.local/share/antigravity-usage`, whatever name and repository address it had, and keeps your
-accounts. Then delete `~/antigravity-usage-new`. Do the same if an update was killed and
-`~/.local/share/antigravity-usage/install.sh` is missing.
+It updates the clone in `~/.local/share/antigravity-usage`, moves it to the present GitHub address and keeps your
+accounts. A clone with an `origin` of your own keeps it. Then delete `~/antigravity-usage-new`. Do the same if an update was killed and
+`~/.local/share/antigravity-usage/install.sh` is missing. A backup that a killed update left behind is kept as
+`~/.local/share/antigravity-usage.old.<time>`. You can delete it when the command works.
 
 If you ever ran `antigravity-usage wakeup install`, run `antigravity-usage wakeup uninstall` before you update. The
 `wakeup` command no longer exists, so its cron entry would call a missing command.

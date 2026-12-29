@@ -19,7 +19,7 @@ These cases ended with `0` before and now end with `1`:
 - `quota --all` when every account fails, and `accounts refresh --all` or `logout --all` when any account fails.
 - `quota` when the answer holds no usable figures.
 - `logout <email>` and `status --account <email>` for an unknown account, and a `logout` that could not delete the files.
-- `--all` together with an account, an empty account address, and extra arguments.
+- `--all` together with an account, and extra arguments. An empty account address is now always an error.
 
 `quota --all --refresh` no longer falls back to cached figures when a request fails.
 

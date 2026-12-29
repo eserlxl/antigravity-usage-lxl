@@ -83,7 +83,7 @@ user      9999  0.0  0.0   1111   222 ?        S    10:02   0:00 grep antigravit
       await detectAntigravityProcesses()
 
       expect(child_process.exec).toHaveBeenCalled()
-      for (const [, options] of vi.mocked(child_process.exec).mock.calls) expect(options).toMatchObject({ timeout: 5000 })
+      for (const [, options] of vi.mocked(child_process.exec).mock.calls) expect(options).toMatchObject({ timeout: 5000, killSignal: 'SIGKILL' })
     })
 
     it('uses Linux argument boundaries to identify the executable and its flags', async () => {

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync,
+  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync,
   writeFileSync
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -40,7 +40,7 @@ case "$1" in
     name=$(node -p 'require("./package.json").name')
     echo "link $(node -p 'require("./package.json").version')" >> "$HOME/log"
     mkdir -p "$modules" "$prefix/bin"
-    [[ ! -L "$bin" || -L "$modules/$name" ]]
+    [[ ! -L "$bin" || "$(readlink "$bin")" == *"/$name/"* ]]
     rm -f "$bin" "$modules/$name"
     [[ "$FAIL" != link ]]
     ln -s "$PWD" "$modules/$name"
@@ -188,27 +188,34 @@ if [[ -d "$HOME/.local/share/antigravity-usage.old" ]]; then kill -${signal} "$P
     installed('0.3.0')
   })
 
-  it('finishes an update that was killed after both renames', () => {
-    prepareUpdate(true)
+  function interrupted(legacy = false) {
+    prepareUpdate(legacy)
     install()
-    cpSync(dir, dir + '.old', { recursive: true })
-    rmSync(modules, { recursive: true })
-    rmSync(bin)
+    git(home, 'clone', '-q', repo, dir + '.old')
+    unlinkSync(join(modules, current))
+    unlinkSync(bin)
+  }
 
-    install()
+  function backups() {
+    return readdirSync(share).filter(name => name !== command)
+  }
+
+  it.each([false, true])('finishes a killed update and keeps its backup (old command left: %s)', dangling => {
+    interrupted(dangling)
+    if (dangling) symlinkSync(`../lib/node_modules/${command}/dist/index.js`, bin)
+
+    const { status, stderr } = spawnSync('bash', [script], { cwd: home, env: { ...env, FAIL: '' }, encoding: 'utf8' })
+
+    expect(status, stderr).toBe(0)
     installed('0.3.1')
+    expect(backups()).toEqual([expect.stringMatching(/\.old\.\d+$/)])
+    expect(stderr).toContain(backups()[0])
   })
 
-  it('leaves both directories alone if the new one does not work', () => {
-    prepareUpdate()
-    cpSync(dir, dir + '.old', { recursive: true })
-    writeFileSync(join(dir, 'dist/index.js'), 'process.exit(1)')
-
-    const { status, stderr } = spawnSync('bash', [script], { cwd: home, env, encoding: 'utf8' })
-
-    expect(status).toBe(1)
-    expect(stderr).toContain('review the previous backup')
-    expect(readdirSync(share).sort()).toEqual([command, command + '.old'])
+  it('does not touch a backup when the update stops early', () => {
+    interrupted()
+    expect(spawnSync('bash', [script], { cwd: home, env: { ...env, FAIL: 'ci' } }).status).toBe(1)
+    expect(backups()).toEqual([command + '.old'])
   })
 
   it.each(['', 'link'])('keeps a working command if an old file cannot be deleted (failing step: %j)', fail => {

@@ -106,6 +106,8 @@ async function fetchQuotaGoogle(tokenManager: TokenManager): Promise<QuotaSnapsh
     }
   }
   
+  // A limit can reset while the slower of the two answers is on its way.
+  const timestamp = new Date().toISOString()
   const results = await Promise.allSettled([
     client.fetchAvailableModels(),
     client.retrieveUserQuotaSummary()
@@ -125,7 +127,7 @@ async function fetchQuotaGoogle(tokenManager: TokenManager): Promise<QuotaSnapsh
     email,
     summary.status === 'fulfilled' ? summary.value : undefined
   )
-  return requireQuota(snapshot, results.find(result => result.status === 'rejected')?.reason)
+  return requireQuota({ ...snapshot, timestamp }, results.find(result => result.status === 'rejected')?.reason)
 }
 
 /**

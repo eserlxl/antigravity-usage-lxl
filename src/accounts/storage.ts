@@ -279,7 +279,7 @@ export function loadAccountCache(email: string): CachedQuota | null {
     if (typeof cache?.cachedAt !== 'string' || !Number.isFinite(cache.ttl) || cache.ttl < 0) return null
 
     const data = cache.data
-    if (!Array.isArray(data?.models)) return null
+    if (!Array.isArray(data?.models) || typeof data.timestamp !== 'string') return null
     for (const model of data.models) {
       if (typeof model?.label !== 'string') return null
       const value = model.remainingPercentage
