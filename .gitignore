@@ -39,3 +39,4 @@ coverage/
 # Docs (internal)
 docs/ccusage-detail.md
 .planwright/
+.qb/
