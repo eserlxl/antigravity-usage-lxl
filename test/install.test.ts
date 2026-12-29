@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
-  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync
+  copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync,
+  writeFileSync
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -185,6 +186,40 @@ if [[ -d "$HOME/.local/share/antigravity-usage.old" ]]; then kill -${signal} "$P
     renameSync(dir, dir + '.old')
     install('ci', 1)
     installed('0.3.0')
+  })
+
+  it('finishes an update that was killed after both renames', () => {
+    prepareUpdate(true)
+    install()
+    cpSync(dir, dir + '.old', { recursive: true })
+    rmSync(modules, { recursive: true })
+    rmSync(bin)
+
+    install()
+    installed('0.3.1')
+  })
+
+  it('leaves both directories alone if the new one does not work', () => {
+    prepareUpdate()
+    cpSync(dir, dir + '.old', { recursive: true })
+    writeFileSync(join(dir, 'dist/index.js'), 'process.exit(1)')
+
+    const { status, stderr } = spawnSync('bash', [script], { cwd: home, env, encoding: 'utf8' })
+
+    expect(status).toBe(1)
+    expect(stderr).toContain('review the previous backup')
+    expect(readdirSync(share).sort()).toEqual([command, command + '.old'])
+  })
+
+  it.each(['', 'link'])('keeps a working command if an old file cannot be deleted (failing step: %j)', fail => {
+    prepareUpdate()
+    writeFileSync(join(home, 'rm'), '#!/bin/bash\nif [[ "$*" == *antigravity-usage.* ]]; then exit 1; fi\nexec /bin/rm "$@"\n', { mode: 0o755 })
+
+    const { status } = spawnSync('bash', [script], { cwd: home, env: { ...env, FAIL: fail }, encoding: 'utf8' })
+
+    expect(status).toBe(fail ? 1 : 0)
+    installed(fail ? '0.3.0' : '0.3.1')
+    expect(existsSync(dir + '.old')).toBe(false)
   })
 
   it('refuses local changes', () => {

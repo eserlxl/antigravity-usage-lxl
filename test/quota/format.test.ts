@@ -156,6 +156,25 @@ describe('printQuotaTable', () => {
     expect(tableRows().slice(1)).toEqual([['Carbon', '🔴 20%', '<1m', '🟠 40%', '2d 2h']])
   })
 
+  it('combines all groups of a model and hides those that only hidden models use', () => {
+    const group = (displayName: string, description: string, ...buckets: ReturnType<typeof bucket>[]) =>
+      ({ displayName, description, buckets })
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [
+        { label: 'Flash', modelId: 'flash', isExhausted: false, isAutocompleteOnly: true },
+        { label: 'Neon', modelId: 'neon', isExhausted: false }
+      ],
+      quotaGroups: [
+        group('A', 'Models: Flash', bucket('5h', 0)), group('B', 'Models: Flash', bucket('weekly', 20)),
+        group('C', 'Models: Neon', bucket('5h', 90)), group('D', 'Models: Neon', bucket('weekly', 60))
+      ]
+    })
+
+    expect(tableRows().slice(1)).toEqual([['Neon', '🟢 90%', 'N/A', '🟡 60%', 'N/A']])
+  })
+
   it('leaves missing windows unknown and never uses model figures for unmatched versions', () => {
     printQuotaTable({
       timestamp: '2026-12-29T07:00:00Z',

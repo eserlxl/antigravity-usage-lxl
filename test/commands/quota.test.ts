@@ -109,19 +109,42 @@ describe('quota --json', () => {
     expect(output()).toEqual(all ? [{ email, isActive: true, status: 'success', snapshot }] : snapshot)
   })
 
-  it.each([0, 300])('reads the cache once and falls back only if needed with TTL %i', async ttl => {
+  it.each([0, 300])('falls back to the cache only if needed with TTL %i', async ttl => {
     const now = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(now)
     storage.saveAccountCache(email, { cachedAt: new Date(now - 5000).toISOString(), ttl, data: snapshot })
-    const read = vi.spyOn(storage, 'loadAccountCache')
     vi.mocked(fetchQuota).mockRejectedValueOnce(new Error('offline'))
 
     await quotaCommand({ all: true, json: true })
 
-    expect(read).toHaveBeenCalledOnce()
     expect(fetchQuota).toHaveBeenCalledTimes(ttl === 0 ? 1 : 0)
     expect(output()).toEqual([{ email, isActive: true, status: 'cached', cacheAge: 5, snapshot }])
     expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('falls back to figures that another command saved during the request', async () => {
+    const save = (planType: string, cachedAt: number) => storage.saveAccountCache(email, {
+      cachedAt: new Date(cachedAt).toISOString(), ttl: 0, data: { ...snapshot, planType }
+    })
+    save('old', Date.now() - 60_000)
+    vi.mocked(fetchQuota).mockImplementationOnce(async () => {
+      save('new', Date.now())
+      throw new Error('offline')
+    })
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(output()).toMatchObject([{ status: 'cached', cacheAge: 0, snapshot: { planType: 'new' } }])
+  })
+
+  it.each(['local', 'agy'] as const)('prints %s figures even if the account files cannot be read', async method => {
+    vi.mocked(fetchQuota).mockResolvedValueOnce({ ...snapshot, method })
+    vi.spyOn(storage, 'accountExists').mockImplementation(() => { throw new Error('not a directory') })
+    vi.spyOn(storage, 'loadAccountTokens').mockImplementation(() => { throw new Error('not a directory') })
+
+    await quotaCommand({ json: true })
+
+    expect(output()).toMatchObject({ method })
   })
 
   it('reports a complete outage without falling back to invalid or future timestamps', async () => {
@@ -145,7 +168,7 @@ describe('quota --json', () => {
     getAccountManager().addAccount({ ...tokens, email: other }, other)
     const read = vi.spyOn(storage, 'loadAccountCache')
     vi.mocked(fetchQuota).mockImplementation(async (_, manager) => {
-      if (manager?.getEmail() === other) throw new Error('offline')
+      if (manager?.().getEmail() === other) throw new Error('offline')
       return snapshot
     })
 

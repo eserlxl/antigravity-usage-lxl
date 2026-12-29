@@ -135,7 +135,7 @@ async function getActiveAgyPids(): Promise<Set<number> | null> {
       }
       return pids.size > 0 ? pids : null
     } else {
-      const { stdout } = await execAsync('pgrep -fi "agy|antigravity|language[-_]server"')
+      const { stdout } = await execAsync('pgrep -fi "agy|antigravity|language[-_]server"', { timeout: 5000 })
       const pids = new Set<number>()
       for (const line of stdout.split('\n')) {
         const pid = parseInt(line.trim(), 10)
@@ -157,7 +157,7 @@ async function detectOnUnix(): Promise<AntigravityProcessInfo[]> {
   const candidates: AntigravityProcessInfo[] = []
   try {
     // Long command lines of other programs can exceed the default limit of 1 MiB.
-    const { stdout } = await execAsync('ps aux', { maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await execAsync('ps aux', { timeout: 5000, maxBuffer: 64 * 1024 * 1024 })
 
     for (const line of stdout.split('\n')) {
       if (!/antigravity|agy|language[-_]server/i.test(line) || line.toLowerCase().includes('server installation script')) {

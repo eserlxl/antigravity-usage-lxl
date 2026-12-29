@@ -64,7 +64,7 @@ async function discoverPortsOnMacOS(pid: number): Promise<number[]> {
 async function discoverPortsOnLinux(pid: number): Promise<number[]> {
   try {
     // Try ss first (modern)
-    const { stdout } = await execAsync(`ss -tlnp | grep "pid=${pid},"`)
+    const { stdout } = await execAsync(`ss -tlnp | grep "pid=${pid},"`, { timeout: 5000 })
     
     const ports: number[] = []
     const lines = stdout.split('\n')
@@ -98,7 +98,7 @@ async function discoverPortsOnLinux(pid: number): Promise<number[]> {
  */
 async function discoverPortsOnLinuxNetstat(pid: number): Promise<number[]> {
   try {
-    const { stdout } = await execAsync('netstat -tlnp 2>/dev/null')
+    const { stdout } = await execAsync('netstat -tlnp 2>/dev/null', { timeout: 5000, maxBuffer: 64 * 1024 * 1024 })
     
     const ports: number[] = []
     const lines = stdout.split('\n')

@@ -247,6 +247,9 @@ export function updateLastUsed(email: string): void {
 // Cache operations
 // ============================================================
 
+// Versions up to 0.3.1 cached figures without a version and without today's checks. Those files are ignored.
+const CACHE_VERSION = 1
+
 /**
  * Save cached quota for an account
  */
@@ -255,7 +258,7 @@ export function saveAccountCache(email: string, cache: CachedQuota): void {
   const path = join(getAccountDir(email), 'cache.json')
   
   debug('accounts-storage', `Saving cache for ${email}`)
-  writeJsonAtomic(path, cache, 0o600)
+  writeJsonAtomic(path, { version: CACHE_VERSION, ...cache }, 0o600)
 }
 
 /**
@@ -271,7 +274,8 @@ export function loadAccountCache(email: string): CachedQuota | null {
   
   try {
     const content = readFileSync(path, 'utf-8')
-    const cache: CachedQuota = JSON.parse(content)
+    const { version, ...cache } = JSON.parse(content) as CachedQuota & { version?: number }
+    if (version !== CACHE_VERSION) return null
     if (typeof cache?.cachedAt !== 'string' || !Number.isFinite(cache.ttl) || cache.ttl < 0) return null
 
     const data = cache.data

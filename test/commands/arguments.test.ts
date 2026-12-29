@@ -51,6 +51,18 @@ describe('account arguments', () => {
   })
 
   it.each([
+    ['logout', active, other], ['accounts', 'remove', active, other, '--force'], ['accounts', 'bogus'],
+    ['accounts', 'switch', active, other], ['status', active], ['quota', active]
+  ])('rejects the extra argument in %s %s', async (...args) => {
+    process.argv.push(...args)
+
+    await expect(import('../../src/index.js')).rejects.toThrow('exit')
+
+    expect(process.exit).toHaveBeenCalledWith(1)
+    expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('too many arguments'))
+  })
+
+  it.each([
     ['logout', other, '--all'], ['accounts', 'refresh', '--all', other],
     ['quota', '--account', other, '--all'], ['--all', '-a', other], ['status', '--all', '--account', other]
   ])('rejects conflicting selectors for %s before reading accounts', async (...args) => {

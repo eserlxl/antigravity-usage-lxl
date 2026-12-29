@@ -37,6 +37,7 @@ let actionStarted = false
 
 program
   .name('antigravity-usage')
+  .allowExcessArguments(false)
   .description('CLI tool to check Antigravity model quota')
   .version(version)
   .option('--debug', 'Enable debug mode')

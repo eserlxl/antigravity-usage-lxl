@@ -77,6 +77,15 @@ user      9999  0.0  0.0   1111   222 ?        S    10:02   0:00 grep antigravit
       expect(await detectAntigravityProcesses()).toMatchObject([{ pid: 2 }])
     })
 
+    it('puts a time limit on every command', async () => {
+      vi.mocked(child_process.exec).mockImplementation(((_: string, ...rest: any[]) => rest.at(-1)(null, { stdout: '' })) as any)
+
+      await detectAntigravityProcesses()
+
+      expect(child_process.exec).toHaveBeenCalled()
+      for (const [, options] of vi.mocked(child_process.exec).mock.calls) expect(options).toMatchObject({ timeout: 5000 })
+    })
+
     it('uses Linux argument boundaries to identify the executable and its flags', async () => {
       cmdlines.set('/proc/11/cmdline', 'node\0/work/antigravity-usage\0--language-server\0')
       cmdlines.set('/proc/12/cmdline', '/opt/IDE - Preview/language_server_linux_x64\0')

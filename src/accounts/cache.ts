@@ -15,17 +15,18 @@ export function loadCache(email: string): { snapshot: QuotaSnapshot; valid: bool
   const cache = loadAccountCache(email)
   const snapshot = cache?.data
   if (!snapshot) return null
-  // Older versions stored IDE figures under the active account, even when the IDE used another one.
   if (snapshot.email !== email && (snapshot.method !== 'google' || snapshot.email !== undefined)) return null
 
   const cachedAt = Date.parse(cache.cachedAt)
   const now = Date.now()
   if (!Number.isFinite(cachedAt) || cachedAt > now) return null
 
+  // The figures are older than the file, so a limit can reset before they are saved.
+  const takenAt = Date.parse(snapshot.timestamp)
   const hasReset = ({ resetTime }: { resetTime?: string }) => {
     if (typeof resetTime !== 'string') return false
     const reset = Date.parse(resetTime)
-    return reset > cachedAt && reset <= now
+    return reset > takenAt && reset <= now
   }
   const ageMs = now - cachedAt
   const valid = ageMs < cache.ttl * 1000 &&

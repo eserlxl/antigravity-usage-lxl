@@ -150,6 +150,12 @@ describe('quota service', () => {
       await expect(fetchQuota('google')).resolves.toMatchObject({ models: [{ isExhausted: true }] })
     })
 
+    it('does not read the account files while the IDE answers', async () => {
+      const getManager = vi.fn()
+      await expect(fetchQuota('auto', getManager)).resolves.toMatchObject({ method: 'local' })
+      expect(getManager).not.toHaveBeenCalled()
+    })
+
     it.each(['google', 'auto'] as const)('uses the supplied manager for Google in %s mode', async method => {
       vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(new Error('agy unavailable'))
@@ -157,7 +163,7 @@ describe('quota service', () => {
       vi.mocked(manager.getEmail).mockReturnValue('other@example.com')
       vi.mocked(manager.isLoggedIn).mockReturnValue(true)
 
-      const result = await fetchQuota(method, manager)
+      const result = await fetchQuota(method, () => manager)
 
       expect(tokenManagerModule.getTokenManager).not.toHaveBeenCalled()
       expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalledWith(manager)
@@ -170,7 +176,7 @@ describe('quota service', () => {
       const manager = new tokenManagerModule.TokenManager('other@example.com')
       vi.mocked(manager.isLoggedIn).mockReturnValue(false)
 
-      await expect(fetchQuota('auto', manager)).rejects.toMatchObject({ name: 'NoAuthMethodAvailableError' })
+      await expect(fetchQuota('auto', () => manager)).rejects.toMatchObject({ name: 'NoAuthMethodAvailableError' })
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
     })
 

@@ -149,7 +149,7 @@ describe('accounts/storage', () => {
     it('should move the whole directory before reading the cache', () => {
       const cachedAt = '2026-01-15T10:00:00Z'
       const cache = { cachedAt, ttl: 300, data: { timestamp: cachedAt, method: 'google', models: [] } }
-      writeFileSync(join(dir, 'cache.json'), JSON.stringify(cache))
+      writeFileSync(join(dir, 'cache.json'), JSON.stringify({ version: 1, ...cache }))
       expect(loadAccountCache(email)).toEqual(cache)
       expect(existsSync(dir)).toBe(false)
     })
@@ -336,12 +336,12 @@ describe('accounts/storage', () => {
     })
 
     function readCache(fields: object) {
-      writeFileSync(join(getAccountDir(email), 'cache.json'), JSON.stringify({ cachedAt, ttl: 300, data, ...fields }))
+      writeFileSync(join(getAccountDir(email), 'cache.json'), JSON.stringify({ version: 1, cachedAt, ttl: 300, data, ...fields }))
       return loadAccountCache(email)
     }
 
     it.each([
-      { data: null }, { data: 'invalid' }, { data: {} }, { cachedAt: null }, { ttl: -1 }, { ttl: '300' },
+      { version: undefined }, { data: null }, { data: 'invalid' }, { data: {} }, { cachedAt: null }, { ttl: -1 }, { ttl: '300' },
       { data: { ...data, models: {} } }, { data: { ...data, quotaGroups: {} } }
     ])('ignores malformed cache fields %j', fields => {
       expect(readCache(fields)).toBeNull()

@@ -1,6 +1,6 @@
 export function modelFraction(value: unknown, resetTime?: string): number | undefined {
   // Proto3 can omit a zero fraction while still sending the reset time.
-  if (value === undefined && resetTime) return 0
+  if (value === undefined && resetTime && !Number.isNaN(Date.parse(resetTime))) return 0
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   return Math.max(0, Math.min(1, value))
 }

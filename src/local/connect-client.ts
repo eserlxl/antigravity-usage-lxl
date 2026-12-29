@@ -1,3 +1,7 @@
+export const USER_STATUS_REQUEST = {
+  metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' }
+}
+
 /**
  * Connect client - client for Antigravity Connect API
  */
@@ -79,13 +83,7 @@ export class ConnectClient {
     const endpoint = '/exa.language_server_pb.LanguageServerService/GetUserStatus'
     
     try {
-      const response = await this.request('POST', endpoint, {
-        metadata: {
-          ideName: 'antigravity',
-          extensionName: 'antigravity',
-          locale: 'en'
-        }
-      })
+      const response = await this.request('POST', endpoint, USER_STATUS_REQUEST)
       
       debug('connect-client', `Got response from ${endpoint}`)
       return this.parseUserStatus(response)
@@ -126,7 +124,8 @@ export class ConnectClient {
         path: url.pathname,
         method,
         headers,
-        timeout: 5000,
+        // An idle timeout would let a server that keeps sending hold the command forever.
+        signal: AbortSignal.timeout(5000),
         rejectUnauthorized: false, // Allow self-signed certificates
       }
       
@@ -162,9 +161,8 @@ export class ConnectClient {
         reject(err)
       })
       
-      req.on('timeout', () => {
-        req.destroy()
-        reject(new Error('Request timed out'))
+      req.on('close', () => {
+        reject(new Error('Connection closed without a response'))
       })
       
       if (body) {

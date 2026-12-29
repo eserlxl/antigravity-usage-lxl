@@ -5,7 +5,7 @@
 import { fetchQuota, type QuotaMethod } from '../quota/service.js'
 import type { QuotaSnapshot } from '../quota/types.js'
 import { printQuotaTable, printQuotaJson } from '../quota/format.js'
-import { getTokenManager, getTokenManagerForAccount, type TokenManager } from '../google/token-manager.js'
+import { getTokenManager, getTokenManagerForAccount } from '../google/token-manager.js'
 import { accountExists, getAccountManager, saveCache, loadCache, updateLastUsed } from '../accounts/index.js'
 import { renderAllQuotaTable, type AllAccountsQuotaResult } from '../render/index.js'
 import { error as logError, debug, warn } from '../core/logger.js'
@@ -31,13 +31,11 @@ interface QuotaOptions {
 }
 
 function cacheQuota(email: string | null | undefined, snapshot: QuotaSnapshot): void {
-  if (snapshot.method !== 'google') {
-    // The IDE may use another account than the active one, and agy does not name its account.
-    email = snapshot.email
-    if (!email || !accountExists(email)) return
-  }
+  // The IDE may use another account than the active one, and agy does not name its account.
+  if (snapshot.method !== 'google') email = snapshot.email
   if (!email) return
   try {
+    if (snapshot.method !== 'google' && !accountExists(email)) return
     updateLastUsed(email)
     saveCache(email, snapshot)
   } catch (err) {
@@ -52,19 +50,16 @@ async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
   // Only Google can select an account. The IDE and agy use their own logins.
   const method = options.account ? 'google' : options.method || 'auto'
   const accountEmail = options.account ?? getAccountManager().getActiveEmail()
-  let tokenManager: TokenManager | undefined
+  const getManager = () => accountEmail ? getTokenManagerForAccount(accountEmail) : getTokenManager()
 
-  if (method === 'google' || method === 'auto') {
-    tokenManager = accountEmail ? getTokenManagerForAccount(accountEmail) : getTokenManager()
-    if (method === 'google' && !tokenManager.isLoggedIn()) {
-      logError('Not logged in. Run: antigravity-usage login')
-      process.exit(1)
-    }
+  if (method === 'google' && !getManager().isLoggedIn()) {
+    logError('Not logged in. Run: antigravity-usage login')
+    process.exit(1)
   }
 
   try {
     debug('quota', `Fetching quota via ${method} method...`)
-    const snapshot = await fetchQuota(method, tokenManager)
+    const snapshot = await fetchQuota(method, getManager)
     cacheQuota(accountEmail, snapshot)
 
     if (options.json) {
@@ -96,16 +91,18 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
 
   async function fetchQuotaForAccount(email: string): Promise<AllAccountsQuotaResult> {
     const isActive = email === activeEmail
-    const cache = options.refresh ? null : loadCache(email)
+    let cache = options.refresh ? null : loadCache(email)
 
     if (!cache?.valid) {
       try {
         debug('quota', `Fetching fresh data for ${email}`)
-        const snapshot = await fetchQuota('google', getTokenManagerForAccount(email))
+        const snapshot = await fetchQuota('google', () => getTokenManagerForAccount(email))
         cacheQuota(email, snapshot)
         return { email, isActive, status: 'success', snapshot }
       } catch (err) {
         debug('quota', `Error fetching quota for ${email}:`, err)
+        // Another command may have saved newer figures during the request.
+        cache = options.refresh ? null : loadCache(email)
         if (!cache) {
           return {
             email,

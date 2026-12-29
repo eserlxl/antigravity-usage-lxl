@@ -70,33 +70,34 @@ export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): Q
 
 export function quotaGroupRows(snapshot: QuotaSnapshot, allModels?: boolean) {
   const groups = snapshot.quotaGroups ?? []
-  const groupByName = new Map<string, QuotaGroupSummaryInfo>()
+  const groupsByName = new Map<string, QuotaGroupSummaryInfo[]>()
   for (const group of groups) {
     const { description } = group
     if (typeof description !== 'string') continue
     for (const entry of description.slice(description.indexOf(':') + 1).split(',')) {
       const name = entry.trim()
-      if (name) groupByName.set(name, group)
+      if (name) groupsByName.set(name, [...groupsByName.get(name) ?? [], group])
     }
   }
 
-  const rows: { label: string; group?: QuotaGroupSummaryInfo }[] = []
+  const rows: { label: string; groups: QuotaGroupSummaryInfo[] }[] = []
   const unmatched = new Set(groups)
   for (const model of snapshot.models) {
-    const group = groupByName.get(model.label)
-      ?? groupByName.get(model.label.replace(/ \([^()]+\)$/, ''))
+    const matches = groupsByName.get(model.label)
+      ?? groupsByName.get(model.label.replace(/ \([^()]+\)$/, ''))
+      ?? []
     // A group matched only by hidden models must not reappear as an unmatched group.
-    if (group) unmatched.delete(group)
+    for (const group of matches) unmatched.delete(group)
     if (!allModels && model.isAutocompleteOnly) continue
-    rows.push({ label: model.label, group })
+    rows.push({ label: model.label, groups: matches })
   }
   for (const group of unmatched) {
-    rows.push({ label: group.displayName, group })
+    rows.push({ label: group.displayName, groups: [group] })
   }
   return rows
 }
 
-function formatGroupRow(label: string, buckets: QuotaGroupBucketInfo[] = []): string[] {
+function formatGroupRow(label: string, buckets: QuotaGroupBucketInfo[]): string[] {
   const fiveHour = lowestBucket(buckets, '5h')
   const weekly = lowestBucket(buckets, 'weekly')
   return [
@@ -147,8 +148,8 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
   })
 
   if (hasGroups) {
-    for (const { label, group } of quotaGroupRows(snapshot, options.allModels)) {
-      table.push(formatGroupRow(label, group?.buckets))
+    for (const { label, groups } of quotaGroupRows(snapshot, options.allModels)) {
+      table.push(formatGroupRow(label, groups.flatMap(group => group.buckets)))
     }
   } else {
     for (const model of snapshot.models) {

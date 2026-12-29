@@ -73,11 +73,9 @@ rollback() {
   fi
   if [ -d "$old" ]; then
     mv -T "$old" "$dir"
-    rm -rf "$tmp"
-    link_and_check "$previous"
-  else
-    rm -rf "$tmp"
+    link_and_check "$previous" || true
   fi
+  rm -rf "$tmp"
   exit 1
 }
 
@@ -90,8 +88,12 @@ main() {
   if [[ ! -e "$dir" && -d "$old/.git" ]]; then
     mv -T "$old" "$dir"
   elif [ -e "$old" ]; then
-    echo "error: review the previous backup at $old before retrying" >&2
-    return 1
+    # A killed run can leave both. It had built and checked the new clone before moving it into place.
+    if ! (cd "$dir" && check_version node dist/index.js); then
+      echo "error: review the previous backup at $old before retrying" >&2
+      return 1
+    fi
+    rm -rf "$old"
   fi
 
   trap 'rm -rf "$tmp"' EXIT
@@ -116,7 +118,9 @@ main() {
   fi
   link_and_check
   trap - EXIT INT TERM
-  rm -rf "$old"
+  # A leftover that cannot be deleted must not block the next update.
+  if [ -d "$old" ]; then mv -T "$old" "$tmp"; fi
+  rm -rf "$tmp" || true
   echo "antigravity-usage $version installed, linked to $dir"
 }
 

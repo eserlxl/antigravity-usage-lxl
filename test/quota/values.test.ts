@@ -10,6 +10,7 @@ describe('quota values', () => {
   it('infers zero only for an omitted fraction with a reset', () => {
     expect(modelFraction(undefined)).toBeUndefined()
     expect(modelFraction(undefined, '2027-01-01T00:00:00Z')).toBe(0)
+    expect(modelFraction(undefined, 'not-a-date')).toBeUndefined()
     expect(modelFraction(0.004)).toBe(0.004)
   })
 

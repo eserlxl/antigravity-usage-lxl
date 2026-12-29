@@ -5,6 +5,7 @@
 import https from 'https'
 import http from 'http'
 import { debug } from '../core/logger.js'
+import { USER_STATUS_REQUEST } from './connect-client.js'
 
 const CONNECT_RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus'
 const VALID_CONNECT_STATUSES = new Set([200, 401])
@@ -74,7 +75,7 @@ function probePort(
       port,
       path: CONNECT_RPC_PATH,
       method: 'POST',
-      timeout,
+      signal: AbortSignal.timeout(timeout),
       rejectUnauthorized: false, // Allow self-signed certificates
       headers: {
         'Content-Type': 'application/json',
@@ -112,12 +113,9 @@ function probePort(
       debug('port-prober', `${protocol} probe on port ${port} failed: ${err.message}`)
       resolve(null)
     })
-    req.on('timeout', () => {
-      req.destroy()
-      resolve(null)
-    })
+    req.on('close', () => resolve(null))
 
-    req.write(JSON.stringify({ wrapper_data: {} }))
+    req.write(JSON.stringify(USER_STATUS_REQUEST))
     req.end()
   }).finally(() => pending.delete(req))
 }

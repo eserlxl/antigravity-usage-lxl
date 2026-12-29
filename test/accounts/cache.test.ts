@@ -72,6 +72,13 @@ describe('accounts/cache', () => {
     expect(loadCache(testEmail)?.valid).toBe(false)
   })
 
+  it('expires when a limit reset between the answer and its saving', () => {
+    const resetTime = new Date(now + 400).toISOString()
+    vi.setSystemTime(now + 1000)
+    saveCache(testEmail, { ...snapshot, models: [{ ...snapshot.models[0], resetTime }] })
+    expect(loadCache(testEmail)?.valid).toBe(false)
+  })
+
   it('deletes the cached snapshot on invalidation', () => {
     saveCache(testEmail, snapshot)
     expect(loadCache(testEmail)).not.toBeNull()

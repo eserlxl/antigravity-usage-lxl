@@ -41,9 +41,10 @@ function requireQuota(snapshot: QuotaSnapshot, failure?: unknown): QuotaSnapshot
   throw failure ?? new Error(`No quota data returned by ${snapshot.method}`)
 }
 
-export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: TokenManager): Promise<QuotaSnapshot> {
+/** Account files are read only when Google is asked, so a damaged one cannot stop the IDE or agy. */
+export async function fetchQuota(method: QuotaMethod = 'auto', getManager: () => TokenManager = getTokenManager): Promise<QuotaSnapshot> {
   if (method === 'local') return fetchQuotaLocal()
-  if (method === 'google') return fetchQuotaGoogle(tokenManager)
+  if (method === 'google') return fetchQuotaGoogle(getManager())
 
   let localError: unknown
   let agyError: unknown
@@ -68,7 +69,7 @@ export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: To
     }
   }
 
-  const manager = tokenManager ?? getTokenManager()
+  const manager = getManager()
   if (!manager.isLoggedIn()) throw new NoAuthMethodAvailableError()
   debug('service', 'User is logged in, falling back to Google method')
   warn(`Using Google, which may leave out some models and limits.
@@ -86,7 +87,7 @@ function firstLine(err: unknown): string {
 /**
  * Fetch quota from Google Cloud Code API
  */
-async function fetchQuotaGoogle(tokenManager = getTokenManager()): Promise<QuotaSnapshot> {
+async function fetchQuotaGoogle(tokenManager: TokenManager): Promise<QuotaSnapshot> {
   debug('service', 'Fetching quota from Google')
   
   const email = tokenManager.getEmail()
