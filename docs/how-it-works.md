@@ -41,11 +41,12 @@ so its figures are not cached. Single-account quota queries always fetch fresh d
 account list shows prompt credits only from a fresh cache.
 
 `quota --all` uses each account's fresh snapshot without contacting Google. A snapshot becomes stale when its
-saved lifetime expires (five minutes by default) or at the first model or group bucket reset after it was saved,
+saved lifetime expires (five minutes by default) or at the first model or group bucket reset after the figures were read,
 whichever comes first.
 
 If the snapshot is missing or stale, the command asks Google. If the request fails, it can still use a stale
-snapshot. It ignores entries with an invalid or future `cachedAt` timestamp or a different account email.
+snapshot. It ignores entries with an invalid or future `cachedAt` timestamp or a different account email, and those that version
+0.3.1 or older saved.
 
 `quota --all --refresh` skips the cache even on failure. A successful request still updates the cache. If saving
 fails, the command warns and returns the fresh result.

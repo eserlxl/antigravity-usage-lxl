@@ -26,9 +26,17 @@ Keep the dedicated clone clean. The installer refuses local changes and updates 
 It pulls and builds in a temporary directory beside the clone. If linking fails or the installed command reports
 the wrong version, the installer restores the previous clone and checks its command again.
 
-**From 0.2.9-lxl.3 or older**, run the command twice. The old script pulls the new version and then stops with an
-error, because the package has a new name. The second run uses the new script, which replaces the old link. Your
-accounts are kept.
+**From 0.3.1 or older**, run the new installer once from a separate clone. The old one updates in place, so a failed
+download leaves you without a working command.
+
+```bash
+git clone https://github.com/eserlxl/antigravity-usage-lxl.git ~/antigravity-usage-new
+~/antigravity-usage-new/install.sh
+```
+
+It updates the clone in `~/.local/share/antigravity-usage`, whatever name and repository address it had, and keeps your
+accounts. Then delete `~/antigravity-usage-new`. Do the same if an update was killed and
+`~/.local/share/antigravity-usage/install.sh` is missing.
 
 If you ever ran `antigravity-usage wakeup install`, run `antigravity-usage wakeup uninstall` before you update. The
 `wakeup` command no longer exists, so its cron entry would call a missing command.

@@ -1,0 +1,35 @@
+# Changes
+
+## 0.4.0
+
+To update from 0.3.1 or older, follow [Update](docs/installation.md#update): run the new installer from a separate clone.
+
+### What works differently
+
+- Node.js 18 is no longer supported. You need 20.19+, 22.13+ or 24+.
+- `accounts remove` asks first. Scripts must pass `--force`.
+- `accounts list --refresh` is gone. It only printed a tip.
+- `status` shows a warning sign for an account whose hourly token has expired. The next query renews it.
+- A model that belongs to no quota group shows `N/A` in the table when the account has groups.
+
+### Exit status
+
+These cases ended with `0` before and now end with `1`:
+
+- `quota --all` when every account fails, and `accounts refresh --all` or `logout --all` when any account fails.
+- `quota` when the answer holds no usable figures.
+- `logout <email>` and `status --account <email>` for an unknown account, and a `logout` that could not delete the files.
+- `--all` together with an account, an empty account address, and extra arguments.
+
+`quota --all --refresh` no longer falls back to cached figures when a request fails.
+
+### Fixed
+
+- `auto` tries `agy` when the IDE answers without figures or does not finish its answer, and says why before it falls
+  back to Google.
+- The IDE is found among several running servers and in a very long process list.
+- Each account uses its own login. Figures are cached only for the account that they belong to.
+- Addresses such as `a+b@example.com` and `a_b@example.com` no longer share a folder. Old folders are renamed once.
+- Files are replaced in one step, so an interrupted command cannot leave a damaged login.
+- Percentages stay within their range, and a positive rest never shows as 0%.
+- `install.sh` builds a new version beside the old one and returns to the old one if a step fails.

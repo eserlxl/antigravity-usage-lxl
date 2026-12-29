@@ -1,6 +1,6 @@
 {
   "name": "antigravity-usage-lxl",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Show the five-hour and weekly Antigravity quota in the terminal",
   "repository": {
     "type": "git",
