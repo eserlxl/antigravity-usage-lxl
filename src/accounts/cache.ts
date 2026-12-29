@@ -13,9 +13,10 @@ import type { CachedQuota } from './types.js'
  */
 export function loadCache(email: string): { snapshot: QuotaSnapshot; valid: boolean; age: number } | null {
   const cache = loadAccountCache(email)
-  if (cache?.data?.method !== 'google') return null
-  const snapshot = cache.data
-  if (snapshot.email !== undefined && snapshot.email !== email) return null
+  const snapshot = cache?.data
+  if (!snapshot) return null
+  // Older versions stored IDE figures under the active account, even when the IDE used another one.
+  if (snapshot.email !== email && (snapshot.method !== 'google' || snapshot.email !== undefined)) return null
 
   const cachedAt = Date.parse(cache.cachedAt)
   const now = Date.now()

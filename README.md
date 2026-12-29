@@ -52,8 +52,9 @@ Google. A warning on stderr explains why the IDE and `agy` failed and says that 
 
 ## Good to know
 
-- **Google can leave out Gemini 4 models and their quota groups.** `quota --all` and `quota --account` always use
-  Google data. A full bar there does not prove that the Gemini quota is full.
+- **Google can leave out Gemini 4 models and their quota groups.** `quota --all` and `quota --account` ask
+  Google, so a full bar there does not prove that the Gemini quota is full. For five minutes after a normal query with
+  the IDE open, `--all` shows the complete figures of the account that the IDE uses.
 - **`npm install -g antigravity-usage` installs a different package**: the original project, not this one.
 - **Login tokens are stored unencrypted** in `~/.config/antigravity-usage/`, readable only by your user.
 - **This is not a Google product.** It uses interfaces that Google does not document and can change at any time.

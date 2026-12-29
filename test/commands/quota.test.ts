@@ -68,6 +68,35 @@ describe('quota --json', () => {
     expect(process.exitCode).toBe(exitCode)
   })
 
+  it('keeps IDE figures for the account that the IDE uses, so that --all can show them', async () => {
+    getAccountManager().addAccount({ ...tokens, email: other }, other)
+    getAccountManager().setActiveAccount(email)
+    const local: QuotaSnapshot = { ...snapshot, method: 'local', email: other }
+    vi.mocked(fetchQuota).mockResolvedValueOnce(local).mockResolvedValue(snapshot)
+    await quotaCommand({ json: true })
+    vi.mocked(console.log).mockClear()
+
+    await quotaCommand({ all: true, json: true })
+
+    const results = output()
+    expect(results).toHaveLength(2)
+    expect(results.find((result: { email: string }) => result.email === email)).toMatchObject({ status: 'success' })
+    expect(results.find((result: { email: string }) => result.email === other))
+      .toMatchObject({ status: 'cached', snapshot: local })
+  })
+
+  it.each([
+    ['local', 'stranger@example.com'], ['local', undefined], ['agy', undefined]
+  ] as const)('does not cache %s figures of %s', async (method, from) => {
+    vi.mocked(fetchQuota).mockResolvedValueOnce({ ...snapshot, method, email: from })
+
+    await quotaCommand({ json: true })
+
+    expect(storage.loadAccountCache(email)).toBeNull()
+    expect(existsSync(getAccountDir('stranger@example.com'))).toBe(false)
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])('does not recreate an account removed during a query with all=%s', async all => {
     vi.mocked(fetchQuota).mockImplementationOnce(async () => {
       getAccountManager().removeAccount(email)

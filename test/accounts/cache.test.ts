@@ -37,6 +37,16 @@ describe('accounts/cache', () => {
     expect(loadCache(testEmail)).toEqual({ snapshot, valid: false, age: 300 })
   })
 
+  it('accepts IDE figures only for the account that they name', () => {
+    const cached = (email?: string) => {
+      saveCache(testEmail, { ...snapshot, method: 'local', email })
+      return loadCache(testEmail)?.snapshot.method
+    }
+    expect(cached(testEmail)).toBe('local')
+    expect(cached('other@example.com')).toBeUndefined()
+    expect(cached(undefined)).toBeUndefined()
+  })
+
   it.each(['invalid', new Date(now + 1).toISOString()])('rejects cachedAt %s', cachedAt => {
     saveAccountCache(testEmail, { cachedAt, ttl: 300, data: snapshot })
     expect(loadCache(testEmail)).toBeNull()

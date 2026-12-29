@@ -31,12 +31,14 @@ as exhausted also counts. Without any of these, the method fails.
    `agy` failed. Google may omit Gemini 4 models and their quota groups.
 
 `-m local`, `-m agy` and `-m google` select a single method with no fallback. The IDE and `agy` use their own logins,
-so `--all` and `--account` always use Google, even with `-m agy`.
+so `--all` and `--account` ask Google, even with `-m agy`. `--all` can also show IDE figures that are still cached,
+which include the Gemini limits.
 
 ## Caching
 
-Only Google results for a known account are cached. Single-account quota queries always fetch fresh data and can
-update that cache. The account list shows prompt credits only from a fresh cache.
+Google results and IDE figures are cached for the added account that they belong to. `agy` does not name its account,
+so its figures are not cached. Single-account quota queries always fetch fresh data and can update the cache. The
+account list shows prompt credits only from a fresh cache.
 
 `quota --all` uses each account's fresh snapshot without contacting Google. A snapshot becomes stale when its
 saved lifetime expires (five minutes by default) or at the first model or group bucket reset after it was saved,

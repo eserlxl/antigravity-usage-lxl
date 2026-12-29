@@ -19,7 +19,7 @@ All commands and options of `antigravity-usage`. Back to the [README](../README.
 | `--all-models` | Include Gemini 2.5 autocomplete models and their groups in the tables |
 | `--json` | Print a snapshot or, with `--all`, an array of account results |
 
-`--all` and `--account` both override `--method` and use Google. Single-account queries always fetch fresh data.
+`--all` and `--account` both override `--method` and ask Google. Single-account queries always fetch fresh data.
 
 ## Google accounts
 

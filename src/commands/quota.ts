@@ -6,7 +6,7 @@ import { fetchQuota, type QuotaMethod } from '../quota/service.js'
 import type { QuotaSnapshot } from '../quota/types.js'
 import { printQuotaTable, printQuotaJson } from '../quota/format.js'
 import { getTokenManager, getTokenManagerForAccount, type TokenManager } from '../google/token-manager.js'
-import { getAccountManager, saveCache, loadCache, updateLastUsed } from '../accounts/index.js'
+import { accountExists, getAccountManager, saveCache, loadCache, updateLastUsed } from '../accounts/index.js'
 import { renderAllQuotaTable, type AllAccountsQuotaResult } from '../render/index.js'
 import { error as logError, debug, warn } from '../core/logger.js'
 import {
@@ -30,8 +30,13 @@ interface QuotaOptions {
   allModels?: boolean
 }
 
-function cacheGoogleQuota(email: string | null, snapshot: QuotaSnapshot): void {
-  if (!email || snapshot.method !== 'google') return
+function cacheQuota(email: string | null | undefined, snapshot: QuotaSnapshot): void {
+  if (snapshot.method !== 'google') {
+    // The IDE may use another account than the active one, and agy does not name its account.
+    email = snapshot.email
+    if (!email || !accountExists(email)) return
+  }
+  if (!email) return
   try {
     updateLastUsed(email)
     saveCache(email, snapshot)
@@ -60,7 +65,7 @@ async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
   try {
     debug('quota', `Fetching quota via ${method} method...`)
     const snapshot = await fetchQuota(method, tokenManager)
-    cacheGoogleQuota(accountEmail, snapshot)
+    cacheQuota(accountEmail, snapshot)
 
     if (options.json) {
       printQuotaJson(snapshot)
@@ -97,7 +102,7 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
       try {
         debug('quota', `Fetching fresh data for ${email}`)
         const snapshot = await fetchQuota('google', getTokenManagerForAccount(email))
-        cacheGoogleQuota(email, snapshot)
+        cacheQuota(email, snapshot)
         return { email, isActive, status: 'success', snapshot }
       } catch (err) {
         debug('quota', `Error fetching quota for ${email}:`, err)

@@ -82,14 +82,14 @@ describe('quota --json with a saved Google account', () => {
     resetTokenManager()
   })
 
-  it.each([other, email])('keeps IDE quota for %s out of the Google cache and --all', async ideEmail => {
+  it('keeps IDE quota of another account out of the cache and --all', async () => {
     vi.spyOn(quotaService, 'fetchQuota').mockResolvedValueOnce({
-      method: 'local', email: ideEmail, timestamp: past, models: expectedModels, planType: 'IDE'
+      method: 'local', email: other, timestamp: past, models: expectedModels, planType: 'IDE'
     })
 
     await quotaCommand({ json: true })
 
-    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({ method: 'local', email: ideEmail })
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({ method: 'local', email: other })
     expect(loadAccountCache(email)).toBeNull()
     expect(loadAccountCache(other)).toBeNull()
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
