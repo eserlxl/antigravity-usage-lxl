@@ -13,7 +13,7 @@ import {
   statSync
 } from 'node:fs'
 import { basename, join } from 'node:path'
-import { getAccountsDir, getAccountDir } from '../core/env.js'
+import { getAccountsDir, getAccountDir, getTokensPath } from '../core/env.js'
 import { writeJsonAtomic } from '../core/files.js'
 import { debug, warn } from '../core/logger.js'
 import type { StoredTokens } from '../quota/types.js'
@@ -127,10 +127,10 @@ export function getTokenStatus(tokens: StoredTokens | null): AccountStatus {
   return now >= tokens.expiresAt ? 'invalid' : 'valid'
 }
 
-export function parseStoredTokens(content: string): StoredTokens | null {
-  const { accessToken, refreshToken = '', expiresAt, email, projectId } = JSON.parse(content) ?? {}
+export function parseStoredTokens(record: Record<string, unknown> | null): StoredTokens | null {
+  const { accessToken, refreshToken = '', expiresAt, email, projectId } = record ?? {}
   if (typeof accessToken !== 'string' || !accessToken ||
-      typeof refreshToken !== 'string' || !Number.isFinite(expiresAt)) {
+      typeof refreshToken !== 'string' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
     return null
   }
 
@@ -138,6 +138,27 @@ export function parseStoredTokens(content: string): StoredTokens | null {
   if (typeof email === 'string') tokens.email = email
   if (typeof projectId === 'string') tokens.projectId = projectId
   return tokens
+}
+
+export function updateStoredTokens(
+  email: string | null,
+  update: (current: StoredTokens) => Partial<StoredTokens> | undefined
+): StoredTokens | null {
+  const path = email ? join(getAccountDir(email), 'tokens.json') : getTokensPath()
+  try {
+    const record = JSON.parse(readFileSync(path, 'utf-8'))
+    const current = parseStoredTokens(record)
+    if (!current) return null
+    const changes = update(current)
+    if (!changes) return current
+
+    if (!existsSync(path)) return null
+    writeJsonAtomic(path, { ...record, ...changes }, 0o600)
+    return { ...current, ...changes }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
 }
 
 /**
@@ -165,7 +186,7 @@ export function loadAccountTokens(email: string): StoredTokens | null {
   
   try {
     const content = readFileSync(path, 'utf-8')
-    return parseStoredTokens(content)
+    return parseStoredTokens(JSON.parse(content))
   } catch (err) {
     debug('accounts-storage', `Failed to parse tokens for ${email}`, err)
     return null

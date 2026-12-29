@@ -71,7 +71,10 @@ export function loadTokens(): StoredTokens | null {
     }
   }
   
-  // Fallback to legacy path
+  return loadLegacyTokens()
+}
+
+export function loadLegacyTokens(): StoredTokens | null {
   const legacyPath = getTokensPath()
   
   debug('storage', `Loading tokens from legacy path ${legacyPath}`)
@@ -83,7 +86,7 @@ export function loadTokens(): StoredTokens | null {
   
   try {
     const content = readFileSync(legacyPath, 'utf-8')
-    const tokens = parseStoredTokens(content)
+    const tokens = parseStoredTokens(JSON.parse(content))
     if (tokens) debug('storage', 'Tokens loaded successfully from legacy path')
     return tokens
   } catch (err) {

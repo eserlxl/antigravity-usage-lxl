@@ -48,14 +48,15 @@ export class TokenRefreshError extends Error {
   cause?: Error
   /** HTTP status code if available */
   statusCode?: number
-  /** Whether the error is retryable (network issues) vs permanent (invalid token) */
+  oauthError?: string
   isRetryable: boolean
   
   constructor(
-    message = 'Failed to refresh token. Please login again.',
+    message = 'Failed to refresh token.',
     options?: {
       cause?: Error
       statusCode?: number
+      oauthError?: string
       isRetryable?: boolean
     }
   ) {
@@ -63,8 +64,8 @@ export class TokenRefreshError extends Error {
     this.name = 'TokenRefreshError'
     this.cause = options?.cause
     this.statusCode = options?.statusCode
-    // Default: retryable unless we get a 400/401 (invalid_grant, etc.)
-    this.isRetryable = options?.isRetryable ?? true
+    this.oauthError = options?.oauthError
+    this.isRetryable = options?.isRetryable ?? false
   }
 }
 

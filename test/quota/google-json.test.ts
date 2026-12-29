@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   getAccountManager, loadAccountCache, loadAccountMetadata, saveAccountMetadata, saveCache, setActiveAccountEmail
 } from '../../src/accounts/index.js'
 import { quotaCommand } from '../../src/commands/quota.js'
-import { getGlobalConfigPath } from '../../src/core/env.js'
+import { getAccountDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
 import type { LoadCodeAssistResponse } from '../../src/google/cloudcode.js'
 import { saveTokens } from '../../src/google/storage.js'
 import { resetTokenManager } from '../../src/google/token-manager.js'
@@ -14,6 +15,15 @@ import * as quotaService from '../../src/quota/service.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
 import fixture from '../fixtures/google-quota.json'
 
+vi.mock(import('node:fs'), async importOriginal => {
+  const fs = await importOriginal()
+  return {
+    ...fs,
+    readFileSync: vi.fn(fs.readFileSync),
+    writeFileSync: vi.fn(fs.writeFileSync),
+    renameSync: vi.fn(fs.renameSync)
+  }
+})
 vi.mock('../../src/local/index.js', () => ({ detectAntigravityProcess: vi.fn(async () => null) }))
 vi.mock('../../src/quota/agy.js')
 
@@ -141,6 +151,89 @@ describe('quota --json with a saved Google account', () => {
 
     expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer legacy-access' })
     expect(loadAccountCache(email)).toBeNull()
+  })
+
+  it('keeps a concurrent refresh when saving the project and uses it for the remaining requests', async () => {
+    const newer = { ...tokens, accessToken: 'new-access', refreshToken: 'rotated' }
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      saveTokens(newer)
+      return Response.json({ cloudaicompanionProject: 'project' })
+    })
+
+    await quotaCommand({ json: true })
+
+    expect(getAccountManager().getTokens(email)).toEqual({ ...newer, projectId: 'project' })
+    expect(vi.mocked(fetch).mock.calls[1][1]?.headers).toMatchObject({ Authorization: 'Bearer new-access' })
+  })
+
+  it.runIf(process.platform === 'linux')('replaces the token file when saving the project', async () => {
+    const path = join(getAccountDir(email), 'tokens.json')
+    const original = statSync(path)
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(fixture.loadCodeAssist))
+
+    await quotaCommand({ method: 'google', json: true })
+
+    expect(statSync(path).ino).not.toBe(original.ino)
+  })
+
+  it.each([
+    ['write', writeFileSync, 'ENOSPC'],
+    ['rename', renameSync, 'EIO']
+  ] as const)('keeps the original login and cleans up after a failed refresh %s', async (_, operation, code) => {
+    saveTokens({ ...tokens, expiresAt: 0 })
+    const dir = getAccountDir(email)
+    const path = join(dir, 'tokens.json')
+    const original = readFileSync(path)
+    const files = readdirSync(dir)
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ access_token: 'new-access', expires_in: 3600 }))
+    vi.mocked(operation).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }) })
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([{ error: code }])
+    expect(readFileSync(path)).toEqual(original)
+    expect(readdirSync(dir)).toEqual(files)
+  })
+
+  it.each(['account', 'legacy'])('does not restore a %s login unlinked just after reading it', async kind => {
+    const path = kind === 'legacy' ? getTokensPath() : join(getAccountDir(email), 'tokens.json')
+    if (kind === 'legacy') {
+      setActiveAccountEmail(null)
+      writeFileSync(path, JSON.stringify({ ...tokens, email: other }))
+    }
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      vi.mocked(readFileSync).mockImplementationOnce((file, options) => {
+        const content = fs.readFileSync(file, options)
+        unlinkSync(path)
+        return content
+      })
+      return Response.json(fixture.loadCodeAssist)
+    })
+
+    await quotaCommand({ method: 'google', json: true })
+
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it.each(['account', 'legacy'])('does not restore a removed %s login when Google returns a project', async kind => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    if (kind === 'legacy') {
+      setActiveAccountEmail(null)
+      writeFileSync(getTokensPath(), JSON.stringify({ ...tokens, email: other }))
+    }
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      if (kind === 'legacy') unlinkSync(getTokensPath())
+      else getAccountManager().removeAccount(email)
+      return Response.json({ cloudaicompanionProject: 'project' })
+    })
+
+    await quotaCommand({ json: true })
+
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0]).method).toBe('google')
+    expect(existsSync(getAccountDir(kind === 'legacy' ? other : email))).toBe(false)
+    expect(existsSync(getTokensPath())).toBe(false)
+    expect(getAccountManager().getActiveEmail()).toBeNull()
   })
 
   it('rejects an unknown --account before making a request', async () => {

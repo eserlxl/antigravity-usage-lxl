@@ -6,10 +6,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { URL, URLSearchParams } from 'node:url'
 import open from 'open'
 import inquirer from 'inquirer'
+import { TokenRefreshError } from '../core/errors.js'
 import { debug, info } from '../core/logger.js'
 import { getAccountManager } from '../accounts/index.js'
 import type { OAuthTokenResponse, StoredTokens } from '../quota/types.js'
-import { BASE_URL, USER_AGENT, METADATA, type LoadCodeAssistResponse } from './cloudcode.js'
+import {
+  BASE_URL, USER_AGENT, METADATA, REQUEST_TIMEOUT_MS, googleNetworkError, type LoadCodeAssistResponse
+} from './cloudcode.js'
 
 // OAuth configuration
 // Default credentials provided - users can override with environment variables if needed
@@ -80,36 +83,53 @@ async function getAvailablePort(preferredPort?: number): Promise<number> {
   })
 }
 
-/**
- * Exchange authorization code for tokens
- */
-async function exchangeCodeForTokens(code: string, redirectUri: string): Promise<OAuthTokenResponse> {
-  debug('oauth', 'Exchanging code for tokens')
-  
-  const params = new URLSearchParams({
-    code,
-    client_id: OAUTH_CONFIG.clientId,
-    client_secret: OAUTH_CONFIG.clientSecret,
-    redirect_uri: redirectUri,
-    grant_type: 'authorization_code'
-  })
-  
-  const response = await fetch(OAUTH_CONFIG.tokenUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded'
-    },
-    body: params.toString()
-  })
-  
-  if (!response.ok) {
-    const error = await response.text()
-    debug('oauth', 'Token exchange failed', error)
-    throw new Error(`Token exchange failed: ${response.status} ${error}`)
+async function requestTokens(params: URLSearchParams): Promise<OAuthTokenResponse> {
+  params.set('client_id', OAUTH_CONFIG.clientId)
+  params.set('client_secret', OAUTH_CONFIG.clientSecret)
+  let response: Response
+  let body: string
+  try {
+    response = await fetch(OAUTH_CONFIG.tokenUrl, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString()
+    })
+    body = await response.text()
+  } catch (err) {
+    throw googleNetworkError(err)
   }
-  
-  const data = await response.json() as OAuthTokenResponse
-  debug('oauth', 'Token exchange successful')
+
+  let data
+  try {
+    data = JSON.parse(body)
+  } catch {
+    // A proxy may return plain text even for a retryable server error.
+  }
+
+  const statusCode = response.status
+  const refreshing = params.get('grant_type') === 'refresh_token'
+  if (!response.ok) {
+    const oauthError = typeof data?.error === 'string' ? data.error : undefined
+    const description = typeof data?.error_description === 'string' ? data.error_description : undefined
+    const reason = [oauthError, description].filter(Boolean).join(' - ') || body || response.statusText
+    if (!refreshing) throw new Error(`Token exchange failed: ${statusCode} ${reason}`)
+
+    const invalid = oauthError === 'invalid_grant' || oauthError === 'invalid_token'
+    const isRetryable = !invalid && (statusCode === 429 || (statusCode >= 500 && statusCode < 600))
+    throw new TokenRefreshError(
+      invalid ? `Refresh token invalid or expired (${oauthError}). Run: antigravity-usage login`
+        : `Token refresh failed: ${statusCode} ${reason}`,
+      { statusCode, oauthError, isRetryable }
+    )
+  }
+
+  if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
+      typeof data.expires_in !== 'number' || data.expires_in <= 0 || !Number.isFinite(data.expires_in * 1000) ||
+      (data.refresh_token !== undefined && typeof data.refresh_token !== 'string')) {
+    if (!refreshing) throw new Error('Invalid token exchange response')
+    throw new TokenRefreshError('Invalid token refresh response', { statusCode })
+  }
   return data
 }
 
@@ -121,6 +141,7 @@ async function getUserEmail(accessToken: string): Promise<string | undefined> {
   
   try {
     const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${accessToken}`
       }
@@ -131,7 +152,7 @@ async function getUserEmail(accessToken: string): Promise<string | undefined> {
       return data.email
     }
   } catch (err) {
-    debug('oauth', 'Failed to get user info', err)
+    throw googleNetworkError(err)
   }
   
   return undefined
@@ -210,6 +231,7 @@ async function tryOnboardUser(accessToken: string, tierId: string): Promise<stri
     
     try {
       const response = await fetch(`${BASE_URL}/v1internal:onboardUser`, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -241,7 +263,7 @@ async function tryOnboardUser(accessToken: string, tierId: string): Promise<stri
         }
       }
     } catch (err) {
-      debug('oauth', `Onboard attempt ${attempt} error:`, err)
+      debug('oauth', `Onboard attempt ${attempt} error:`, googleNetworkError(err))
     }
     
     // Wait before next attempt (unless this is the last attempt)
@@ -265,6 +287,7 @@ export async function resolveProjectId(accessToken: string): Promise<ProjectIdRe
   try {
     // Step 1: Call loadCodeAssist
     const response = await fetch(`${BASE_URL}/v1internal:loadCodeAssist`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${accessToken}`,
@@ -309,7 +332,7 @@ export async function resolveProjectId(accessToken: string): Promise<ProjectIdRe
       tierId: onboardTier
     }
   } catch (err) {
-    debug('oauth', 'Error resolving project ID', err)
+    debug('oauth', 'Error resolving project ID', googleNetworkError(err))
     return { projectId: undefined, tierId: undefined }
   }
 }
@@ -319,7 +342,9 @@ export async function resolveProjectId(accessToken: string): Promise<ProjectIdRe
  */
 async function completeLogin(code: string, redirectUri: string): Promise<OAuthResult> {
   // Exchange code for tokens
-  const tokenResponse = await exchangeCodeForTokens(code, redirectUri)
+  const tokenResponse = await requestTokens(new URLSearchParams({
+    code, redirect_uri: redirectUri, grant_type: 'authorization_code'
+  }))
   
   // Get user email
   const email = await getUserEmail(tokenResponse.access_token)
@@ -523,28 +548,8 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
 export async function refreshAccessToken(refreshToken: string): Promise<OAuthTokenResponse> {
   debug('oauth', 'Refreshing access token')
   
-  const params = new URLSearchParams({
+  return requestTokens(new URLSearchParams({
     refresh_token: refreshToken,
-    client_id: OAUTH_CONFIG.clientId,
-    client_secret: OAUTH_CONFIG.clientSecret,
     grant_type: 'refresh_token'
-  })
-  
-  const response = await fetch(OAUTH_CONFIG.tokenUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded'
-    },
-    body: params.toString()
-  })
-  
-  if (!response.ok) {
-    const error = await response.text()
-    debug('oauth', 'Token refresh failed', error)
-    throw new Error(`Token refresh failed: ${response.status}`)
-  }
-  
-  const data = await response.json() as OAuthTokenResponse
-  debug('oauth', 'Token refresh successful')
-  return data
+  }))
 }

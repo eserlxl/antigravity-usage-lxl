@@ -2,8 +2,75 @@
  * Tests for OAuth helper functions
  */
 
-import { describe, it, expect } from 'vitest'
-import { extractProjectId, pickOnboardTier } from '../../src/google/oauth.js'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { extractProjectId, pickOnboardTier, refreshAccessToken, resolveProjectId } from '../../src/google/oauth.js'
+
+describe('OAuth requests', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the status, OAuth code and server reason', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({
+      error: 'invalid_client', error_description: 'Unknown client'
+    }, { status: 400 }))
+
+    await expect(refreshAccessToken('refresh')).rejects.toMatchObject({
+      statusCode: 400, oauthError: 'invalid_client', isRetryable: false,
+      message: expect.stringContaining('Unknown client')
+    })
+  })
+
+  it.each([
+    'not JSON', 'null', '{}',
+    '{"access_token":42,"expires_in":60}',
+    '{"access_token":"  ","expires_in":60}',
+    '{"access_token":"a","expires_in":"60"}',
+    '{"access_token":"a","expires_in":0}',
+    '{"access_token":"a","expires_in":-1}',
+    '{"access_token":"a","expires_in":1e308}',
+    '{"access_token":"a","expires_in":1e309}'
+  ])('rejects an invalid token response %s', async body => {
+    vi.mocked(fetch).mockResolvedValue(new Response(body))
+    await expect(refreshAccessToken('refresh')).rejects.toMatchObject({
+      name: 'TokenRefreshError', isRetryable: false, message: expect.stringMatching(/invalid/i)
+    })
+  })
+
+  it('reports a token request timeout after 15 seconds', async () => {
+    const signal = AbortSignal.abort(new DOMException('timeout', 'TimeoutError'))
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal)
+    vi.mocked(fetch).mockImplementation(async (_, init) => {
+      init?.signal?.throwIfAborted()
+      return Response.json({})
+    })
+
+    await expect(refreshAccessToken('refresh')).rejects.toMatchObject({
+      name: 'NetworkError', message: expect.stringMatching(/timed out.*15 seconds/i)
+    })
+    expect(timeout).toHaveBeenCalledWith(15_000)
+  })
+
+  it('limits both project requests and allows login without a project', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    vi.mocked(fetch)
+      .mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'))
+      .mockResolvedValueOnce(Response.json({ currentTier: { id: 'free' } }))
+      .mockResolvedValueOnce(Response.json({ done: true, response: { cloudaicompanionProject: 'project' } }))
+
+    await expect(resolveProjectId('access')).resolves.toMatchObject({ projectId: undefined })
+    await expect(resolveProjectId('access')).resolves.toMatchObject({ projectId: 'project' })
+    expect(timeout.mock.calls).toEqual([[15_000], [15_000], [15_000]])
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.signal)).toEqual(
+      timeout.mock.results.map(result => result.value)
+    )
+  })
+})
 
 describe('extractProjectId', () => {
   it('should return string value when input is non-empty string', () => {

@@ -5,15 +5,15 @@
  * or default to the active account.
  */
 
-import { loadTokens, saveTokens, hasTokens } from './storage.js'
+import { loadLegacyTokens } from './storage.js'
 import { refreshAccessToken } from './oauth.js'
 import { debug } from '../core/logger.js'
-import { NotLoggedInError, TokenRefreshError } from '../core/errors.js'
+import { NetworkError, NotLoggedInError, TokenRefreshError } from '../core/errors.js'
 import { getActiveAccountEmail } from '../accounts/config.js'
 import { 
   getTokenStatus,
   loadAccountTokens,
-  saveAccountTokens,
+  updateStoredTokens,
   accountExists,
   updateLastUsed
 } from '../accounts/storage.js'
@@ -25,30 +25,17 @@ import type { StoredTokens } from '../quota/types.js'
  * Can work with active account or a specific account email
  */
 export class TokenManager {
-  private tokens: StoredTokens | null = null
-  private accountEmail: string | null = null
+  private tokens: StoredTokens | null
+  private readonly accountEmail: string | null
+  private refreshing?: Promise<void>
   
   constructor(email?: string) {
-    if (email) {
-      // Specific account requested
-      this.accountEmail = email
-      this.tokens = loadAccountTokens(email)
-    } else {
-      // Use active account
-      this.accountEmail = getActiveAccountEmail()
-      
-      // If we have an active account email, use account-specific storage
-      // Otherwise fall back to legacy default storage
-      if (this.accountEmail) {
-        this.tokens = loadAccountTokens(this.accountEmail)
-      } else {
-        this.tokens = loadTokens()
-      }
-    }
+    this.accountEmail = email || getActiveAccountEmail()
+    this.tokens = this.accountEmail ? loadAccountTokens(this.accountEmail) : loadLegacyTokens()
   }
   
   getStatus(): AccountStatus {
-    const exists = this.accountEmail ? accountExists(this.accountEmail) : hasTokens()
+    const exists = this.accountEmail ? accountExists(this.accountEmail) : loadLegacyTokens() !== null
     return getTokenStatus(exists ? this.tokens : null)
   }
 
@@ -82,18 +69,12 @@ export class TokenManager {
    * Set and persist project ID
    */
   setProjectId(projectId: string): void {
-    if (!this.tokens) return
-    
-    this.tokens.projectId = projectId
-    
-    // Save to disk
-    if (this.accountEmail) {
-      saveAccountTokens(this.accountEmail, this.tokens)
-    } else {
-      saveTokens(this.tokens)
-    }
-    
-    debug('token-manager', `Project ID saved: ${projectId}`)
+    if (!this.tokens || this.tokens.projectId === projectId) return
+
+    const updated = updateStoredTokens(this.accountEmail, current =>
+      current.projectId === projectId ? undefined : { projectId }
+    )
+    if (updated) this.tokens = updated
   }
   
   /**
@@ -122,80 +103,55 @@ export class TokenManager {
     return this.tokens.accessToken
   }
   
-  /**
-   * Refresh the access token with retry logic
-   * Retries on transient network errors, fails immediately on permanent errors (invalid_grant)
-   */
-  async refreshToken(): Promise<void> {
+  refreshToken(): Promise<void> {
+    this.refreshing ??= this.performRefresh().finally(() => {
+      this.refreshing = undefined
+    })
+    return this.refreshing
+  }
+
+  private async performRefresh(): Promise<void> {
     if (!this.tokens?.refreshToken) {
       throw new NotLoggedInError('No refresh token available. Please login again.')
     }
-    
+
+    const original = this.tokens
     const MAX_RETRIES = 3
-    const BASE_DELAY_MS = 1000  // 1s, 2s, 4s exponential backoff
-    
-    let lastError: Error | undefined
-    
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    let response
+    for (let attempt = 1; ; attempt++) {
       try {
-        debug('token-manager', `Refreshing token (attempt ${attempt}/${MAX_RETRIES})...`)
-        const response = await refreshAccessToken(this.tokens.refreshToken)
-        
-        // Update tokens
-        this.tokens = {
-          accessToken: response.access_token,
-          refreshToken: response.refresh_token || this.tokens.refreshToken,
-          expiresAt: Date.now() + response.expires_in * 1000,
-          email: this.tokens.email,
-          projectId: this.tokens.projectId
-        }
-        
-        // Save to disk
-        if (this.accountEmail) {
-          saveAccountTokens(this.accountEmail, this.tokens)
-          updateLastUsed(this.accountEmail)
-        } else {
-          saveTokens(this.tokens)
-        }
-        
-        debug('token-manager', 'Token refreshed successfully')
-        return  // Success!
+        response = await refreshAccessToken(original.refreshToken)
+        break
       } catch (err) {
-        lastError = err instanceof Error ? err : new Error(String(err))
-        
-        // Check if this is a permanent error (don't retry)
-        const errorMessage = lastError.message.toLowerCase()
-        const isPermanentError = 
-          errorMessage.includes('invalid_grant') ||
-          errorMessage.includes('400') ||
-          errorMessage.includes('401') ||
-          errorMessage.includes('invalid_token') ||
-          errorMessage.includes('token has been revoked')
-        
-        if (isPermanentError) {
-          debug('token-manager', `Token refresh failed permanently: ${lastError.message}`)
-          throw new TokenRefreshError(
-            `Refresh token invalid or expired. Please login again.`,
-            { cause: lastError, isRetryable: false }
-          )
-        }
-        
-        // Transient error - retry with exponential backoff
-        if (attempt < MAX_RETRIES) {
-          const delayMs = BASE_DELAY_MS * Math.pow(2, attempt - 1)
-          debug('token-manager', `Token refresh attempt ${attempt} failed: ${lastError.message}. Retrying in ${delayMs}ms...`)
-          await this.sleep(delayMs)
-        } else {
-          debug('token-manager', `Token refresh failed after ${MAX_RETRIES} attempts: ${lastError.message}`)
-        }
+        const retryable = err instanceof NetworkError || (err instanceof TokenRefreshError && err.isRetryable)
+        if (!retryable || attempt === MAX_RETRIES) throw err
+
+        const delayMs = 1000 * 2 ** (attempt - 1)
+        debug('token-manager', `Token refresh attempt ${attempt} failed. Retrying in ${delayMs}ms...`, err)
+        await this.sleep(delayMs)
       }
     }
-    
-    // All retries exhausted
-    throw new TokenRefreshError(
-      `Failed to refresh token after ${MAX_RETRIES} attempts`,
-      { cause: lastError, isRetryable: true }
-    )
+
+    const refreshed = {
+      accessToken: response.access_token,
+      refreshToken: response.refresh_token || original.refreshToken,
+      expiresAt: Date.now() + response.expires_in * 1000
+    }
+    const updated = updateStoredTokens(this.accountEmail, current => {
+      // Another process may already have rotated the credentials we used.
+      if (current.accessToken !== original.accessToken || current.refreshToken !== original.refreshToken ||
+          current.expiresAt > original.expiresAt) return
+      return refreshed
+    })
+    this.tokens = updated ?? { ...original, ...refreshed }
+    if (updated && this.accountEmail) {
+      try {
+        updateLastUsed(this.accountEmail)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      }
+    }
+    debug('token-manager', 'Token refreshed successfully')
   }
   
   /**

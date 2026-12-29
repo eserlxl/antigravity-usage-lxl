@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { saveAccountTokens } from '../../src/accounts/storage.js'
+import { CloudCodeClient } from '../../src/google/cloudcode.js'
+import { TokenManager } from '../../src/google/token-manager.js'
+
+describe('CloudCodeClient', () => {
+  const email = 'cloud@example.com'
+  let client: CloudCodeClient
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:00:00Z') })
+    saveAccountTokens(email, { accessToken: 'access', refreshToken: 'refresh', expiresAt: Date.now() + 3_600_000 })
+    client = new CloudCodeClient(new TokenManager(email))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('shares a single refresh between simultaneous requests', async () => {
+    vi.advanceTimersByTime(3_600_000)
+    vi.mocked(fetch).mockImplementation(async url => String(url).endsWith('/token')
+      ? Response.json({ access_token: 'new', expires_in: 3600 })
+      : Response.json({}))
+
+    await Promise.all([client.loadCodeAssist(), client.fetchAvailableModels()])
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for (const [, init] of vi.mocked(fetch).mock.calls.slice(1)) {
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer new' })
+    }
+  })
+
+  it('reports a 15 second timeout as a network error', async () => {
+    const signal = AbortSignal.abort(new DOMException('timeout', 'TimeoutError'))
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal)
+    vi.mocked(fetch).mockImplementation(async (_, init) => {
+      init?.signal?.throwIfAborted()
+      return Response.json({})
+    })
+
+    await expect(client.loadCodeAssist()).rejects.toMatchObject({
+      name: 'NetworkError', message: expect.stringMatching(/timed out.*15 seconds/i)
+    })
+    expect(timeout).toHaveBeenCalledWith(15_000)
+  })
+
+  it.each([
+    ['12', 12_000],
+    ['Thu, 01 Jan 2026 00:00:03 GMT', 3000],
+    ['Wed, 31 Dec 2025 23:59:59 GMT', 0],
+    ['-1', undefined],
+    ['1.5', undefined],
+    ['later', undefined]
+  ] as const)('parses Retry-After %s', async (value, retryAfterMs) => {
+    vi.mocked(fetch).mockResolvedValue(new Response(null, {
+      status: 429, headers: { 'Retry-After': value }
+    }))
+    await expect(client.loadCodeAssist()).rejects.toMatchObject({ name: 'RateLimitError', retryAfterMs })
+  })
+})

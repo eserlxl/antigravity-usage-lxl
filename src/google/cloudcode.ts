@@ -8,6 +8,15 @@ import type { TokenManager } from './token-manager.js'
 
 export const BASE_URL = 'https://cloudcode-pa.googleapis.com'
 export const USER_AGENT = 'antigravity'
+export const REQUEST_TIMEOUT_MS = 15_000
+
+export function googleNetworkError(err: unknown): NetworkError {
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return new NetworkError(`Google request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds.`)
+  }
+  if (err instanceof TypeError && err.message.includes('fetch')) return new NetworkError()
+  return new NetworkError(err instanceof Error ? err.message : undefined)
+}
 
 // Standard metadata for Cloud Code API calls
 export const METADATA = {
@@ -107,6 +116,7 @@ export class CloudCodeClient {
     
     try {
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -125,9 +135,14 @@ export class CloudCodeClient {
       }
       
       if (response.status === 429) {
-        const retryAfter = response.headers.get('retry-after')
-        const retryMs = retryAfter ? parseInt(retryAfter) * 1000 : undefined
-        throw new RateLimitError('Rate limited by Google API', retryMs)
+        const retryAfter = response.headers.get('retry-after')?.trim()
+        let retryMs: number | undefined
+        if (retryAfter && /^\d+$/.test(retryAfter)) {
+          retryMs = Number(retryAfter) * 1000
+        } else if (retryAfter?.includes(':')) {
+          retryMs = Math.max(0, Date.parse(retryAfter) - Date.now())
+        }
+        throw new RateLimitError('Rate limited by Google API', Number.isFinite(retryMs) ? retryMs : undefined)
       }
       
       if (response.status >= 500) {
@@ -146,15 +161,12 @@ export class CloudCodeClient {
     } catch (err) {
       if (err instanceof AuthenticationError || 
           err instanceof RateLimitError || 
-          err instanceof APIError) {
+          err instanceof APIError ||
+          err instanceof SyntaxError) {
         throw err
       }
-      
-      if (err instanceof TypeError && err.message.includes('fetch')) {
-        throw new NetworkError('Network error. Please check your connection.')
-      }
-      
-      throw err
+
+      throw googleNetworkError(err)
     }
   }
   

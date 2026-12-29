@@ -6,6 +6,7 @@ import { getAccountManager } from '../accounts/index.js'
 import { startOAuthFlow } from '../google/oauth.js'
 import { getTokenManagerForAccount, resetTokenManager } from '../google/token-manager.js'
 import { renderAccountsTable } from '../render/table.js'
+import { NetworkError, TokenRefreshError } from '../core/errors.js'
 import { success, warn, error as logError, info } from '../core/logger.js'
 
 interface ListOptions {
@@ -170,6 +171,13 @@ export function currentAccountCommand(): void {
   }
 }
 
+function refreshFailure(err: unknown): string {
+  if (err instanceof NetworkError || (err instanceof TokenRefreshError && err.isRetryable)) {
+    return `${err.message} Please try again later.`
+  }
+  return err instanceof Error ? err.message : 'Unknown error'
+}
+
 /**
  * Refresh account tokens
  */
@@ -202,7 +210,7 @@ export async function refreshAccountCommand(email: string | undefined, options: 
           successCount++
         }
       } catch (err) {
-        logError(`  ❌ ${e}: ${err instanceof Error ? err.message : 'Failed'}`)
+        logError(`${e}: ${refreshFailure(err)}`)
         failCount++
       }
     }
@@ -211,7 +219,8 @@ export async function refreshAccountCommand(email: string | undefined, options: 
     
     console.log()
     if (failCount > 0) {
-      warn(`${failCount} account(s) need re-authentication. Run: antigravity-usage login`)
+      warn(`Failed to refresh ${failCount} of ${emails.length} account(s).`)
+      process.exitCode = 1
     } else {
       success(`All ${successCount} account(s) refreshed successfully!`)
     }
@@ -247,10 +256,7 @@ export async function refreshAccountCommand(email: string | undefined, options: 
     resetTokenManager()
     success(`\n✅ Token refreshed for ${targetEmail}`)
   } catch (err) {
-    logError(`\n❌ Failed to refresh token: ${err instanceof Error ? err.message : 'Unknown error'}`)
-    info('\nThe refresh token may be expired. Please re-authenticate:')
-    info(`  antigravity-usage accounts switch ${targetEmail}`)
-    info('  antigravity-usage login')
+    logError(`${targetEmail}: ${refreshFailure(err)}`)
     process.exit(1)
   }
 }
