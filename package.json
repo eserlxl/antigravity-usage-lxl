@@ -1,7 +1,11 @@
 {
-  "name": "antigravity-usage",
-  "version": "0.2.9-lxl.3",
-  "description": "CLI tool to check Antigravity model quota via Google Cloud Code API",
+  "name": "antigravity-usage-lxl",
+  "version": "0.3.0",
+  "description": "Show the five-hour and weekly Antigravity quota in the terminal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eserlxl/antigravity-usage-lxl.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "bin": {
