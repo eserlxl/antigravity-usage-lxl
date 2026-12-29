@@ -171,6 +171,26 @@ describe('accounts/storage', () => {
       expect(loadAccountTokens(oldName)?.accessToken).toBe('original')
       expect(warning).toHaveBeenCalledOnce()
     })
+
+    it.each(['read', 'rename'])('should accept that another command moves the directory at its %s', step => {
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const target = getAccountDir(email)
+      if (step === 'read') {
+        const metadata = JSON.stringify({ email })
+        vi.mocked(readFileSync).mockImplementationOnce(() => {
+          fs.renameSync(dir, target)
+          return metadata
+        })
+      } else {
+        vi.mocked(renameSync).mockImplementationOnce((from, to) => {
+          fs.renameSync(from, to)
+          throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+        })
+      }
+
+      expect(listAccountEmails()).toEqual([email])
+      expect(warning).not.toHaveBeenCalled()
+    })
   })
 
   describe('atomic saves', () => {

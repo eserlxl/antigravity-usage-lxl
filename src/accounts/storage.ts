@@ -46,27 +46,29 @@ function readStoredEmail(dir: string): string | undefined {
 }
 
 // A legacy directory may occupy the name of a different account about to be added.
-function migrateAccountDirs(): string[] | undefined {
+function migrateAccountDirs(): void {
   const accountsDir = getAccountsDir()
   if (migratedDirs.has(accountsDir)) return
 
-  const dirs = readAccountDirs(accountsDir)
-  for (const [index, dir] of dirs.entries()) {
+  for (const dir of readAccountDirs(accountsDir)) {
     const email = readStoredEmail(dir)
     if (!email) continue
 
     const target = getAccountDir(email)
     if (target === dir) continue
     if (lstatSync(target, { throwIfNoEntry: false })) {
-      warn(`Leaving ${dir} in place because ${target} already exists`)
+      // Another command may have renamed it since the read.
+      if (existsSync(dir)) warn(`Leaving ${dir} in place because ${target} already exists`)
       continue
     }
 
-    renameSync(dir, target)
-    dirs[index] = target
+    try {
+      renameSync(dir, target)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
   }
   migratedDirs.add(accountsDir)
-  return dirs
 }
 
 /**
@@ -106,8 +108,8 @@ export function accountExists(email: string): boolean {
  * List all account directories (by email)
  */
 export function listAccountEmails(): string[] {
-  const dirs = migrateAccountDirs() ?? readAccountDirs(getAccountsDir())
-  return dirs
+  migrateAccountDirs()
+  return readAccountDirs(getAccountsDir())
     .filter(dir => statSync(join(dir, 'tokens.json'), { throwIfNoEntry: false })?.isFile())
     .map(dir => decodeURIComponent(basename(dir)))
 }
