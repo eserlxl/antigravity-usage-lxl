@@ -66,11 +66,13 @@ async function detectFromDaemonFiles(): Promise<AntigravityProcessInfo | null> {
     // Sort files by mtime descending (newest first)
     const fileEntries = files.map(file => {
       const fullPath = join(daemonDir, file)
-      let mtimeMs = 0
+      let mtimeMs: number
       try {
         const stat = statSync(fullPath)
         mtimeMs = stat.mtimeMs
-      } catch {}
+      } catch {
+        mtimeMs = 0
+      }
       return { file, fullPath, mtimeMs }
     }).sort((a, b) => b.mtimeMs - a.mtimeMs)
 

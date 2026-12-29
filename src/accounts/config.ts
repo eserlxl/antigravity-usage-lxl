@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { getGlobalConfigPath, getConfigDir } from '../core/env.js'
+import { getGlobalConfigPath } from '../core/env.js'
 import { debug } from '../core/logger.js'
 import { DEFAULT_CONFIG, type GlobalConfig } from './types.js'
 

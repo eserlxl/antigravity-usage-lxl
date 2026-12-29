@@ -65,12 +65,3 @@ export interface OAuthTokenResponse {
   token_type: string
   scope?: string
 }
-
-/**
- * User info from Google
- */
-export interface GoogleUserInfo {
-  email: string
-  name?: string
-  picture?: string
-}

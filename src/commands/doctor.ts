@@ -4,7 +4,7 @@
 
 import { getTokenManager } from '../google/token-manager.js'
 import { getStorageInfo } from '../google/storage.js'
-import { getConfigDir, getPlatform } from '../core/env.js'
+import { getPlatform } from '../core/env.js'
 import { maskEmail } from '../core/mask.js'
 import { version } from '../version'
 

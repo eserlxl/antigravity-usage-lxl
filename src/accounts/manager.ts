@@ -17,11 +17,7 @@ import {
   getActiveAccountEmail, 
   setActiveAccountEmail 
 } from './config.js'
-import { 
-  isCacheValid, 
-  loadCacheWithMeta,
-  getCacheAge
-} from './cache.js'
+import { loadCacheWithMeta } from './cache.js'
 import type { StoredTokens } from '../quota/types.js'
 import type { 
   AccountInfo, 
@@ -195,20 +191,6 @@ export class AccountManager {
   }
   
   /**
-   * Update tokens for existing account
-   */
-  updateTokens(email: string, tokens: StoredTokens): void {
-    if (!accountExists(email)) {
-      debug('account-manager', `Cannot update tokens: account ${email} does not exist`)
-      return
-    }
-    
-    saveAccountTokens(email, tokens)
-    updateLastUsed(email)
-    debug('account-manager', `Updated tokens for ${email}`)
-  }
-  
-  /**
    * Remove an account
    */
   removeAccount(email: string): boolean {
@@ -272,20 +254,6 @@ export class AccountManager {
       return null
     }
     return loadAccountTokens(email)
-  }
-  
-  /**
-   * Check if cache is valid for an account
-   */
-  isCacheValid(email: string): boolean {
-    return isCacheValid(email)
-  }
-  
-  /**
-   * Get cache age in seconds
-   */
-  getCacheAge(email: string): number | null {
-    return getCacheAge(email)
   }
 }
 

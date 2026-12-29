@@ -6,11 +6,6 @@ export default defineConfig({
     environment: 'node',
     maxWorkers: 4,
     setupFiles: ['./test/setup.ts'],
-    include: ['test/**/*.test.ts'],
-    coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json', 'html'],
-      exclude: ['node_modules/', 'dist/', 'test/']
-    }
+    include: ['test/**/*.test.ts']
   }
 })

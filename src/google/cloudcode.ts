@@ -6,11 +6,11 @@ import { debug } from '../core/logger.js'
 import { APIError, AuthenticationError, NetworkError, RateLimitError } from '../core/errors.js'
 import type { TokenManager } from './token-manager.js'
 
-const BASE_URL = 'https://cloudcode-pa.googleapis.com'
-const USER_AGENT = 'antigravity'
+export const BASE_URL = 'https://cloudcode-pa.googleapis.com'
+export const USER_AGENT = 'antigravity'
 
 // Standard metadata for Cloud Code API calls
-const METADATA = {
+export const METADATA = {
   ideType: 'ANTIGRAVITY',
   platform: 'PLATFORM_UNSPECIFIED',
   pluginType: 'GEMINI'
@@ -180,102 +180,6 @@ export class CloudCodeClient {
     }
     
     return response
-  }
-  
-  /**
-   * Extract project ID from loadCodeAssist response
-   */
-  private extractProjectId(response: LoadCodeAssistResponse): void {
-    // Try multiple possible field names
-    const projectId = response.cloudaicompanionProject 
-      || (response as any).project 
-      || (response as any).projectId
-      || (response as any).cloudProject
-    
-    if (projectId && typeof projectId === 'string' && projectId.length > 0) {
-      this.projectId = projectId
-      debug('cloudcode', `Project ID extracted: ${this.projectId}`)
-    } else {
-      debug('cloudcode', 'No project ID found in response')
-    }
-  }
-  
-  /**
-   * Resolve project ID with onboarding retry if needed
-   * This is the recommended way to get projectId reliably
-   */
-  async resolveProjectId(maxRetries: number = 5, retryDelayMs: number = 2000): Promise<string | undefined> {
-    // If already have projectId, return it
-    if (this.projectId) {
-      debug('cloudcode', `Using cached project ID: ${this.projectId}`)
-      return this.projectId
-    }
-    
-    // Try loading first
-    const loadResponse = await this.loadCodeAssist()
-    if (this.projectId) {
-      return this.projectId
-    }
-    
-    // Project ID not found - may need onboarding
-    debug('cloudcode', 'Project ID not found, attempting onboarding...')
-    
-    // Pick onboarding tier from allowedTiers
-    const tiers = loadResponse.allowedTiers || []
-    let tierId: string | undefined
-    
-    // Prefer default tier, then paidTier, then first available
-    const defaultTier = tiers.find((t: any) => t.isDefault)
-    if (defaultTier) {
-      tierId = defaultTier.id
-    } else if (loadResponse.paidTier?.id) {
-      tierId = loadResponse.paidTier.id
-    } else if ((loadResponse as any).currentTier?.id) {
-      tierId = (loadResponse as any).currentTier.id
-    } else if (tiers.length > 0) {
-      tierId = tiers[0].id
-    }
-    
-    if (!tierId) {
-      debug('cloudcode', 'No tier available for onboarding')
-      return undefined
-    }
-    
-    debug('cloudcode', `Onboarding with tier: ${tierId}`)
-    
-    // Try onboarding (call to select/confirm tier)
-    try {
-      await this.request('/v1internal:onboardUser', {
-        tierId,
-        metadata: { 
-          ideType: 'ANTIGRAVITY',
-          platform: 'PLATFORM_UNSPECIFIED',
-          pluginType: 'GEMINI'
-        }
-      })
-    } catch (err) {
-      debug('cloudcode', 'Onboarding call failed (may be expected):', err)
-      // Continue with retry loop anyway
-    }
-    
-    // Retry loop to get project ID
-    for (let i = 0; i < maxRetries; i++) {
-      debug('cloudcode', `Retry ${i + 1}/${maxRetries} for project ID...`)
-      
-      // Wait before retry
-      await new Promise(resolve => setTimeout(resolve, retryDelayMs))
-      
-      // Try loading again
-      await this.loadCodeAssist()
-      
-      if (this.projectId) {
-        debug('cloudcode', `Project ID resolved after ${i + 1} retries: ${this.projectId}`)
-        return this.projectId
-      }
-    }
-    
-    debug('cloudcode', 'Failed to resolve project ID after all retries')
-    return undefined
   }
   
   /**

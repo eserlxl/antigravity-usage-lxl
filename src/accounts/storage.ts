@@ -3,7 +3,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
-import { join, basename } from 'node:path'
+import { join } from 'node:path'
 import { getAccountsDir, getAccountDir } from '../core/env.js'
 import { debug } from '../core/logger.js'
 import type { StoredTokens } from '../quota/types.js'

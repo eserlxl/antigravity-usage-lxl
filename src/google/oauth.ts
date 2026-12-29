@@ -6,9 +6,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { URL, URLSearchParams } from 'node:url'
 import open from 'open'
 import inquirer from 'inquirer'
-import { debug, info, error as logError } from '../core/logger.js'
+import { debug, info } from '../core/logger.js'
 import { getAccountManager } from '../accounts/index.js'
 import type { OAuthTokenResponse, StoredTokens } from '../quota/types.js'
+import { BASE_URL, USER_AGENT, METADATA, type LoadCodeAssistResponse } from './cloudcode.js'
 
 // OAuth configuration
 // Default credentials provided - users can override with environment variables if needed
@@ -25,13 +26,6 @@ const OAUTH_CONFIG = {
 
 // Cloud Code API configuration
 const CLOUDCODE_CONFIG = {
-  baseUrl: 'https://cloudcode-pa.googleapis.com',
-  userAgent: 'antigravity',
-  metadata: {
-    ideType: 'ANTIGRAVITY',
-    platform: 'PLATFORM_UNSPECIFIED',
-    pluginType: 'GEMINI'
-  },
   onboardAttempts: 5,
   onboardDelayMs: 2000
 }
@@ -46,16 +40,6 @@ interface OAuthResult {
   success: boolean
   email?: string
   error?: string
-}
-
-/**
- * Response types for Cloud Code API
- */
-interface LoadCodeAssistResponse {
-  cloudaicompanionProject?: string | { id?: string }
-  paidTier?: { id?: string }
-  currentTier?: { id?: string }
-  allowedTiers?: Array<{ id?: string; isDefault?: boolean }>
 }
 
 interface OnboardUserResponse {
@@ -180,7 +164,7 @@ export function extractProjectId(value: unknown): string | undefined {
  * Priority: default tier from allowedTiers > first tier from allowedTiers > 'LEGACY' > tierIdFromLoad
  */
 export function pickOnboardTier(
-  allowedTiers: Array<{ id?: string; isDefault?: boolean }> | undefined,
+  allowedTiers: LoadCodeAssistResponse['allowedTiers'],
   tierIdFromLoad?: string
 ): string | undefined {
   if (!allowedTiers || allowedTiers.length === 0) {
@@ -199,12 +183,7 @@ export function pickOnboardTier(
     return firstTier.id
   }
   
-  // If tiers exist but have no IDs, use LEGACY
-  if (allowedTiers.length > 0) {
-    return 'LEGACY'
-  }
-  
-  return tierIdFromLoad
+  return 'LEGACY'
 }
 
 /**
@@ -223,19 +202,19 @@ async function tryOnboardUser(accessToken: string, tierId: string): Promise<stri
   
   const payload = {
     tierId,
-    metadata: CLOUDCODE_CONFIG.metadata
+    metadata: METADATA
   }
   
   for (let attempt = 1; attempt <= CLOUDCODE_CONFIG.onboardAttempts; attempt++) {
     debug('oauth', `Onboard attempt ${attempt}/${CLOUDCODE_CONFIG.onboardAttempts}`)
     
     try {
-      const response = await fetch(`${CLOUDCODE_CONFIG.baseUrl}/v1internal:onboardUser`, {
+      const response = await fetch(`${BASE_URL}/v1internal:onboardUser`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
-          'User-Agent': CLOUDCODE_CONFIG.userAgent
+          'User-Agent': USER_AGENT
         },
         body: JSON.stringify(payload)
       })
@@ -285,14 +264,14 @@ export async function resolveProjectId(accessToken: string): Promise<ProjectIdRe
   
   try {
     // Step 1: Call loadCodeAssist
-    const response = await fetch(`${CLOUDCODE_CONFIG.baseUrl}/v1internal:loadCodeAssist`, {
+    const response = await fetch(`${BASE_URL}/v1internal:loadCodeAssist`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
-        'User-Agent': CLOUDCODE_CONFIG.userAgent
+        'User-Agent': USER_AGENT
       },
-      body: JSON.stringify({ metadata: CLOUDCODE_CONFIG.metadata })
+      body: JSON.stringify({ metadata: METADATA })
     })
     
     if (!response.ok) {

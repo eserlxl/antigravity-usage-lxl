@@ -49,13 +49,6 @@ export class TokenManager {
   }
   
   /**
-   * Get the email this manager is for
-   */
-  getAccountEmail(): string | null {
-    return this.accountEmail || this.tokens?.email || null
-  }
-  
-  /**
    * Check if user is logged in (has tokens)
    */
   isLoggedIn(): boolean {
@@ -213,17 +206,6 @@ export class TokenManager {
    */
   private sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms))
-  }
-  
-  /**
-   * Reload tokens from disk
-   */
-  reload(): void {
-    if (this.accountEmail) {
-      this.tokens = loadAccountTokens(this.accountEmail)
-    } else {
-      this.tokens = loadTokens()
-    }
   }
 }
 
