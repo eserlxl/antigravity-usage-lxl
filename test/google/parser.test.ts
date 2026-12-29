@@ -46,12 +46,40 @@ describe('parseQuotaSnapshot', () => {
     expect(snapshot.promptCredits?.available).toBe(150)
   })
 
-  it('keeps group percentages within range when the service returns an out-of-range fraction', () => {
+  it('clamps bucket percentages and rounds positive fractions to at least one percent', () => {
     const group = fixture.retrieveUserQuotaSummary.groups[0]
-    const buckets = [-0.1, 1.1].map(remainingFraction => ({ ...group.buckets[0], remainingFraction }))
+    const buckets = [-0.1, 0.004, 0.145, 1.1].map(remainingFraction => ({ ...group.buckets[0], remainingFraction }))
     const snapshot = parseQuotaSnapshot({}, {}, undefined, { groups: [{ ...group, buckets }] })
 
-    expect(snapshot.quotaGroups?.[0].buckets.map(bucket => bucket.remainingPercentage)).toEqual([0, 100])
+    expect(snapshot.quotaGroups?.[0].buckets.map(bucket => bucket.remainingPercentage)).toEqual([0, 1, 15, 100])
+  })
+
+  it.each([
+    [-0.1, false, 0, true], [0, false, 0, true], [0.004, false, 0.004, false],
+    [0.5, true, 0.5, true], [1.1, false, 1, false], [NaN, false, undefined, false]
+  ] as const)('normalizes model fraction %s with exhaustion flag %s', (remainingFraction, isExhausted, value, exhausted) => {
+    const models = { example: { quotaInfo: { remainingFraction, isExhausted } } }
+    const snapshot = parseQuotaSnapshot({}, { models })
+
+    expect(snapshot.models[0]).toMatchObject({ remainingPercentage: value, isExhausted: exhausted })
+  })
+
+  it('skips malformed models without losing groups and recognizes a label-only autocomplete model', () => {
+    const quotaInfo = { remainingFraction: 0.5 }
+    const response = { models: {
+      missing: null,
+      badLabel: { label: 42, displayName: 'Fallback', quotaInfo },
+      badName: { displayName: {}, quotaInfo },
+      flash: { label: 'Gemini 2.5 Flash', quotaInfo },
+      named: { label: 'internal', displayName: 'Shown', quotaInfo }
+    } } as unknown as FetchAvailableModelsResponse
+    const snapshot = parseQuotaSnapshot({}, response, undefined, fixture.retrieveUserQuotaSummary)
+
+    expect(snapshot.models).toMatchObject([
+      { label: 'Gemini 2.5 Flash', isAutocompleteOnly: true },
+      { label: 'Shown', isAutocompleteOnly: false }
+    ])
+    expect(snapshot.quotaGroups?.[0].buckets[0].remainingPercentage).toBe(43)
   })
 
   it('retains model data when the summary contains an invalid fraction', () => {

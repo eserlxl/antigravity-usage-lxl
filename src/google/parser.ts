@@ -4,6 +4,7 @@
 
 import { debug } from '../core/logger.js'
 import type { QuotaSnapshot, ModelQuotaInfo, PromptCreditsInfo, QuotaGroupSummaryInfo } from '../quota/types.js'
+import { bucketPercentage, hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
 import type {
   LoadCodeAssistResponse,
   FetchAvailableModelsResponse,
@@ -13,45 +14,22 @@ import type {
 } from './cloudcode.js'
 
 /**
- * Parse reset time string to milliseconds until reset
- */
-function parseResetTime(resetTime?: string): number | undefined {
-  if (!resetTime) return undefined
-
-  try {
-    const resetDate = new Date(resetTime)
-    const now = Date.now()
-    const diff = resetDate.getTime() - now
-    return diff > 0 ? diff : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
  * Parse model info into ModelQuotaInfo
  */
 function parseModelInfo(modelId: string, model: ModelInfo): ModelQuotaInfo {
   const quotaInfo = model.quotaInfo
-
-  // In proto3 JSON serialization, remainingFraction: 0 is omitted as default value when exhausted,
-  // but resetTime is still present.
-  let remainingPercentage = quotaInfo?.remainingFraction
-  let isExhausted = quotaInfo?.isExhausted ?? (quotaInfo?.remainingFraction === 0)
-
-  if (remainingPercentage === undefined && quotaInfo?.resetTime) {
-    remainingPercentage = 0
-    isExhausted = true
-  }
+  const label = model.displayName || model.label || modelId
+  const resetTime = typeof quotaInfo?.resetTime === 'string' ? quotaInfo.resetTime : undefined
+  const remainingPercentage = modelFraction(quotaInfo?.remainingFraction, resetTime)
 
   return {
-    label: model.displayName || model.label || modelId,
-    modelId: modelId,
+    label,
+    modelId,
     remainingPercentage,
-    isExhausted,
-    resetTime: quotaInfo?.resetTime,
-    timeUntilResetMs: parseResetTime(quotaInfo?.resetTime),
-    isAutocompleteOnly: modelId.includes('gemini-2.5') || (model.displayName || '').includes('Gemini 2.5')
+    isExhausted: remainingPercentage === 0 || quotaInfo?.isExhausted === true,
+    resetTime,
+    timeUntilResetMs: timeUntilResetMs(resetTime),
+    isAutocompleteOnly: modelId.includes('gemini-2.5') || label.includes('Gemini 2.5')
   }
 }
 
@@ -100,8 +78,9 @@ function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
     buckets: (group.buckets ?? []).flatMap(bucket => {
       // Proto3 may omit the fraction when a bucket is exhausted.
       const { remainingFraction: fraction = 0, resetTime } = bucket
+      const remainingPercentage = bucketPercentage(fraction)
       if (
-        !Number.isFinite(fraction) ||
+        remainingPercentage === undefined ||
         typeof bucket.window !== 'string' ||
         typeof bucket.bucketId !== 'string' ||
         typeof bucket.displayName !== 'string' ||
@@ -120,7 +99,7 @@ function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
         window: bucket.window,
         resetTime,
         description: bucket.description,
-        remainingPercentage: Math.round(Math.max(0, Math.min(1, fraction)) * 100)
+        remainingPercentage
       }
     })
   }
@@ -148,7 +127,7 @@ function shouldShowModel(modelId: string, model: ModelInfo): boolean {
     return false
   }
   // Only show models with quota info
-  if (!model?.quotaInfo) {
+  if (!hasValidModelLabel(model) || !model.quotaInfo) {
     return false
   }
   return true

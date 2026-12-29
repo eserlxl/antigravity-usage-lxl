@@ -5,6 +5,7 @@
 import Table from 'cli-table3'
 import type { AccountSummary } from '../accounts/types.js'
 import type { QuotaSnapshot } from '../quota/types.js'
+import { modelPercentage } from '../quota/values.js'
 
 /**
  * Format relative time (e.g., "2 hours ago")
@@ -124,15 +125,15 @@ function formatQuotaRemainingBar(remainingPercentage: number | undefined): strin
   const filledChar = '█'
   const emptyChar = '░'
 
-  if (remainingPercentage === undefined || !Number.isFinite(remainingPercentage) ||
+  if (remainingPercentage === undefined || !Number.isInteger(remainingPercentage) ||
       remainingPercentage < 0 || remainingPercentage > 100) {
     return `${emptyChar.repeat(width)} N/A`
   }
 
-  const filled = Math.round((remainingPercentage / 100) * width)
+  const filled = Math.max(0, Math.min(width, Math.round((remainingPercentage / 100) * width)))
   const empty = width - filled
 
-  return `${filledChar.repeat(filled)}${emptyChar.repeat(empty)} ${Math.round(remainingPercentage)}%`
+  return `${filledChar.repeat(filled)}${emptyChar.repeat(empty)} ${remainingPercentage}%`
 }
 
 /**
@@ -159,11 +160,11 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, 
   }
 
   const models = snapshot?.models?.filter(m => allModels || !m.isAutocompleteOnly) ?? []
-  const values = models.map(m => m.remainingPercentage).filter(value => value !== undefined)
-  const minimum = values.length ? values.reduce((min, value) => Math.min(min, value)) * 100 : undefined
+  const values = models.map(m => modelPercentage(m.remainingPercentage)).filter(value => value !== undefined)
+  const minimum = values.length ? values.reduce((min, value) => Math.min(min, value)) : undefined
   let fiveHour = '-'
   let sortValue = minimum ?? -1
-  if (minimum === undefined && models.some(m => m.isExhausted)) {
+  if (minimum !== 0 && models.some(m => m.isExhausted)) {
     fiveHour = '❌ EXHAUSTED'
     sortValue = 0
   } else if (models.length) {

@@ -3,6 +3,7 @@
  */
 
 import type { QuotaSnapshot, ModelQuotaInfo, PromptCreditsInfo } from '../quota/types.js'
+import { hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
 import type { ConnectUserStatus } from './connect-client.js'
 import { debug } from '../core/logger.js'
 
@@ -26,7 +27,9 @@ export function parseLocalQuotaSnapshot(userStatus: ConnectUserStatus): QuotaSna
 
   // Parse models
   if (userStatus.quota?.models) {
-    snapshot.models = userStatus.quota.models.map(parseModelQuota)
+    snapshot.models = userStatus.quota.models
+      .filter(model => hasValidModelLabel(model) && typeof model.modelId === 'string')
+      .map(parseModelQuota)
   }
 
   debug('local-parser', `Parsed ${snapshot.models.length} models`)
@@ -42,7 +45,7 @@ function parsePromptCredits(credits: NonNullable<ConnectUserStatus['quota']>['pr
   }
 
   const limit = credits.limit ?? 0
-  const remaining = credits.remaining ?? limit
+  const remaining = credits.remaining ?? (limit - (credits.used ?? 0))
   const used = credits.used ?? (limit - remaining)
 
   if (limit === 0) {
@@ -65,16 +68,16 @@ function parsePromptCredits(credits: NonNullable<ConnectUserStatus['quota']>['pr
  */
 function parseModelQuota(model: NonNullable<NonNullable<ConnectUserStatus['quota']>['models']>[number]): ModelQuotaInfo {
   const quota = model.quota
+  const label = model.label || model.displayName || model.modelId
+  const remainingPercentage = modelFraction(quota?.remainingPercentage)
 
   return {
-    label: model.label || model.displayName || model.modelId,
+    label,
     modelId: model.modelId,
-    remainingPercentage: quota?.remainingPercentage,
-    isExhausted: model.isExhausted ?? (quota?.remainingPercentage === 0),
+    remainingPercentage,
+    isExhausted: remainingPercentage === 0 || model.isExhausted === true,
     resetTime: quota?.resetTime,
-    timeUntilResetMs: quota?.timeUntilResetMs,
-    isAutocompleteOnly: model.modelId.includes('gemini-2.5') ||
-      (model.label || '').includes('Gemini 2.5') ||
-      (model.displayName || '').includes('Gemini 2.5')
+    timeUntilResetMs: quota?.timeUntilResetMs ?? timeUntilResetMs(quota?.resetTime),
+    isAutocompleteOnly: model.modelId.includes('gemini-2.5') || label.includes('Gemini 2.5')
   }
 }

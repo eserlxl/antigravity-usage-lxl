@@ -6,6 +6,7 @@ import https from 'https'
 import http from 'http'
 import { debug } from '../core/logger.js'
 import type { RetrieveUserQuotaSummaryResponse } from '../google/cloudcode.js'
+import { hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
 
 export interface ConnectUserStatus {
   // Basic status fields
@@ -134,6 +135,7 @@ export class ConnectClient {
       const req = protocol.request(options, (res) => {
         let data = ''
 
+        res.setEncoding('utf8')
         res.on('error', reject)
         res.on('data', (chunk) => {
           data += chunk
@@ -234,7 +236,7 @@ export class ConnectClient {
     const clientModelConfigs = cascadeData?.clientModelConfigs
     
     if (Array.isArray(clientModelConfigs)) {
-      quota.models = clientModelConfigs.map(this.parseModel.bind(this))
+      quota.models = clientModelConfigs.map(this.parseModel.bind(this)).filter(model => model !== undefined)
     }
     
     return quota
@@ -243,57 +245,33 @@ export class ConnectClient {
   /**
    * Parse a single model from the response
    */
-  private parseModel(model: unknown): ConnectModelInfo {
-    if (typeof model !== 'object' || model === null) {
-      return {
-        modelId: 'unknown',
-        isExhausted: false
-      }
-    }
-    
-    const m = model as Record<string, unknown>
+  private parseModel(model: unknown): ConnectModelInfo | undefined {
+    if (!hasValidModelLabel(model)) return undefined
     
     // Extract model ID from modelOrAlias structure
-    const modelOrAlias = m.modelOrAlias as Record<string, unknown> | undefined
-    const modelId = typeof modelOrAlias?.model === 'string' ? modelOrAlias.model : 'unknown'
+    const modelOrAlias = model.modelOrAlias as Record<string, unknown> | undefined
+    const id = modelOrAlias?.model ?? model.modelId
+    const modelId = typeof id === 'string' ? id : 'unknown'
+    const label = model.label || model.displayName || modelId
     
     // Extract quota info
-    const quotaInfo = m.quotaInfo as Record<string, unknown> | undefined
-    let remainingFraction = typeof quotaInfo?.remainingFraction === 'number' ? quotaInfo.remainingFraction : undefined
+    const quotaInfo = model.quotaInfo as Record<string, unknown> | undefined
     const resetTime = typeof quotaInfo?.resetTime === 'string' ? quotaInfo.resetTime : undefined
-    
-    // In proto3 JSON serialization, 0 is omitted when exhausted
-    if (remainingFraction === undefined && resetTime) {
-      remainingFraction = 0
-    }
+    const remainingFraction = modelFraction(quotaInfo?.remainingFraction, resetTime)
 
     return {
       modelId,
-      displayName: typeof m.label === 'string' ? m.label : undefined,
-      label: typeof m.label === 'string' ? m.label : undefined,
+      displayName: model.displayName || label,
+      label,
       quota: {
         remaining: undefined,
         limit: undefined,
         usedPercentage: remainingFraction !== undefined ? (1 - remainingFraction) : undefined,
         remainingPercentage: remainingFraction,
         resetTime,
-        timeUntilResetMs: resetTime ? this.parseResetTime(resetTime) : undefined,
+        timeUntilResetMs: timeUntilResetMs(resetTime),
       },
-      isExhausted: remainingFraction === 0
-    }
-  }
-  
-  /**
-   * Parse reset time to milliseconds until reset
-   */
-  private parseResetTime(resetTime: string): number | undefined {
-    try {
-      const resetDate = new Date(resetTime)
-      const now = Date.now()
-      const diff = resetDate.getTime() - now
-      return diff > 0 ? diff : undefined
-    } catch {
-      return undefined
+      isExhausted: remainingFraction === 0 || quotaInfo?.isExhausted === true || model.isExhausted === true
     }
   }
 }

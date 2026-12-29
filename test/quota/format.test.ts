@@ -59,6 +59,20 @@ describe('printQuotaTable', () => {
     return { bucketId: window, displayName: window, window, remainingPercentage, resetTime }
   }
 
+  it('rounds model percentages without showing positive quota as zero', () => {
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [0.145, 0.004, 0, 1.1, -0.1, NaN].map((remainingPercentage, i) => ({
+        label: `Model ${i}`, modelId: String(i), remainingPercentage, isExhausted: false
+      }))
+    })
+
+    expect(tableRows().slice(1).map(row => row[1])).toEqual([
+      '🔴 15%', '🔴 1%', '❌ EXHAUSTED', 'N/A', 'N/A', 'N/A'
+    ])
+  })
+
   it('keeps the original three columns without groups', () => {
     const snapshot: QuotaSnapshot = {
       timestamp: '2026-01-14T12:00:00.000Z',
@@ -159,7 +173,7 @@ describe('printQuotaTable', () => {
     expect(tableRows().slice(1)).toEqual([['Gemini Models', 'N/A', 'N/A', '🔴 1%', 'N/A']])
   })
 
-  it('should handle exhausted models', () => {
+  it.each([undefined, 0.5])('honors explicit exhaustion with fraction %s', remainingPercentage => {
     const snapshot: QuotaSnapshot = {
       timestamp: '2026-01-14T12:00:00.000Z',
       method: 'google',
@@ -167,6 +181,7 @@ describe('printQuotaTable', () => {
         {
           label: 'Exhausted Model',
           modelId: 'exhausted',
+          remainingPercentage,
           isExhausted: true
         }
       ]

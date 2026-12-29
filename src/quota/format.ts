@@ -4,6 +4,7 @@
 
 import Table from 'cli-table3'
 import type { QuotaSnapshot, ModelQuotaInfo, QuotaGroupBucketInfo, QuotaGroupSummaryInfo } from './types.js'
+import { modelPercentage, timeUntilResetMs } from './values.js'
 
 /**
  * Options for quota formatting
@@ -33,14 +34,14 @@ function formatTimeUntilReset(ms?: number): string {
 function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
   if (!quota) return 'N/A'
   const isModel = 'modelId' in quota
-  if ((isModel && quota.isExhausted) || quota.remainingPercentage === 0) {
+  const pct = isModel ? modelPercentage(quota.remainingPercentage) : quota.remainingPercentage
+  if ((isModel && quota.isExhausted) || pct === 0) {
     return '❌ EXHAUSTED'
   }
-  if (quota.remainingPercentage === undefined) {
+  if (pct === undefined || !Number.isInteger(pct) || pct < 0 || pct > 100) {
     return 'N/A'
   }
 
-  const pct = Math.round(quota.remainingPercentage * (isModel ? 100 : 1))
   if (pct >= 75) return `🟢 ${pct}%`
   if (pct >= 50) return `🟡 ${pct}%`
   if (pct >= 25) return `🟠 ${pct}%`
@@ -50,7 +51,7 @@ function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string 
 function formatResetTime(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
   if (!quota) return 'N/A'
   const ms = quota.resetTime
-    ? Date.parse(quota.resetTime) - Date.now()
+    ? timeUntilResetMs(quota.resetTime)
     : 'timeUntilResetMs' in quota ? quota.timeUntilResetMs : undefined
   if (!ms) return 'N/A'
 

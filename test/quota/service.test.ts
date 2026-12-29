@@ -43,7 +43,7 @@ function printUsage(groups: unknown, status = 'SUCCESS', name = 'usage') {
 function mockResponse(body: unknown, statusCode = 200) {
   const write = vi.fn()
   request.mockImplementationOnce((_, callback) => {
-    const response = Object.assign(new EventEmitter(), { statusCode })
+    const response = Object.assign(new EventEmitter(), { statusCode, setEncoding: vi.fn() })
     callback(response)
     response.emit('data', typeof body === 'string' ? body : JSON.stringify(body))
     response.emit('end')

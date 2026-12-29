@@ -64,6 +64,45 @@ describe('local-parser', () => {
       expect(snapshot.promptCredits).toBeUndefined()
     })
 
+    it('derives missing remaining credits from the limit and usage', () => {
+      const snapshot = parseLocalQuotaSnapshot({ quota: { promptCredits: { limit: 100, used: 35 } } })
+
+      expect(snapshot.promptCredits).toEqual({
+        monthly: 100, available: 65, usedPercentage: 0.35, remainingPercentage: 0.65
+      })
+    })
+
+    it('bounds model fractions and keeps both zero and explicitly exhausted models flagged', () => {
+      const models = [
+        { modelId: 'empty', quota: { remainingPercentage: 0 }, isExhausted: false },
+        { modelId: 'negative', quota: { remainingPercentage: -0.1 } },
+        { modelId: 'full', quota: { remainingPercentage: 1.1 } },
+        { modelId: 'blocked', quota: { remainingPercentage: 0.145 }, isExhausted: true },
+        { modelId: 'unknown', quota: { remainingPercentage: Infinity } }
+      ]
+      expect(parseLocalQuotaSnapshot({ quota: { models } }).models).toMatchObject([
+        { label: 'empty', remainingPercentage: 0, isExhausted: true },
+        { remainingPercentage: 0, isExhausted: true },
+        { remainingPercentage: 1, isExhausted: false },
+        { remainingPercentage: 0.145, isExhausted: true },
+        { remainingPercentage: undefined, isExhausted: false }
+      ])
+    })
+
+    it('skips invalid labels and checks the resolved label for autocomplete', () => {
+      const status = { quota: { models: [
+        null,
+        { modelId: 'bad', label: 1 },
+        { modelId: 'flash', displayName: 'Gemini 2.5 Flash' },
+        { modelId: 'other', label: 'Other', displayName: 'Gemini 2.5 Flash' }
+      ] } } as unknown as ConnectUserStatus
+
+      expect(parseLocalQuotaSnapshot(status).models).toMatchObject([
+        { label: 'Gemini 2.5 Flash', isAutocompleteOnly: true },
+        { label: 'Other', isAutocompleteOnly: false }
+      ])
+    })
+
     it('should handle zero limit prompt credits', () => {
       const userStatus: ConnectUserStatus = {
         quota: {

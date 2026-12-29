@@ -83,6 +83,33 @@ describe('renderAllQuotaTable', () => {
     ])
   })
 
+  it('rounds model minima to whole percentages before filling ten-character bars', () => {
+    const table = rows([
+      account('half@example.com', [1, 0.145]),
+      account('tiny@example.com', [0.004]),
+      account('empty@example.com', [0])
+    ])
+
+    expect(table.slice(1).map(row => row[3])).toEqual([
+      '██░░░░░░░░ 15%', '░░░░░░░░░░ 1%', '░░░░░░░░░░ 0%'
+    ])
+  })
+
+  it('honors explicit exhaustion even with a positive fraction', () => {
+    const blocked = account('blocked@example.com', [0.5])
+    blocked.snapshot!.models[0].isExhausted = true
+
+    expect(rows([blocked])[1][3]).toBe('❌ EXHAUSTED')
+  })
+
+  it.each([-0.1, 1.1, NaN, Infinity])('still renders the other accounts for invalid fraction %s', fraction => {
+    const table = rows([account('bad@example.com', [fraction]), account('good@example.com', [1])])
+
+    expect(table.slice(1).map(row => row[3])).toEqual(expect.arrayContaining([
+      '░░░░░░░░░░ N/A', '██████████ 100%'
+    ]))
+  })
+
   it('shows unknown values for invalid percentages and cache ages', () => {
     const table = rows([
       { ...account('old@example.com', [1.5]), status: 'cached', cacheAge: -1 },
