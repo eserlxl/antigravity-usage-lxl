@@ -31,6 +31,34 @@ describe('accounts/manager', () => {
     })
   })
 
+  describe('getRefreshToken', () => {
+    const email = 'test@example.com'
+
+    it.each([
+      ['current', 'current'],
+      ['', 'legacy'],
+      ['  ', 'legacy']
+    ])('prefers the account token "%s" when usable and falls back to legacy storage', (refreshToken, expected) => {
+      storage.saveAccountTokens(email, { ...createTestTokens(email), refreshToken })
+      writeFileSync(getTokensPath(), JSON.stringify({ ...createTestTokens(email), refreshToken: 'legacy' }))
+
+      expect(getAccountManager().getRefreshToken(email)).toBe(expected)
+    })
+
+    it.each(['other@example.com', undefined])('ignores a legacy login with email %s', legacyEmail => {
+      mkdirSync(getAccountsDir(), { recursive: true })
+      writeFileSync(getTokensPath(), JSON.stringify({ ...createTestTokens(email), email: legacyEmail }))
+
+      expect(getAccountManager().getRefreshToken(email)).toBeUndefined()
+    })
+
+    it('ignores a token of another account in the directory', () => {
+      storage.saveAccountTokens(email, createTestTokens('other@example.com'))
+
+      expect(getAccountManager().getRefreshToken(email)).toBeUndefined()
+    })
+  })
+
   describe('addAccount', () => {
     const plus = 'name+team@example.com'
     const underscore = 'name_team@example.com'

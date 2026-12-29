@@ -3,6 +3,7 @@
  */
 
 import { debug, warn, error as logError } from '../core/logger.js'
+import { loadLegacyTokens } from '../google/storage.js'
 import { 
   listAccountEmails, 
   loadAccountTokens, 
@@ -223,6 +224,17 @@ export class AccountManager {
    */
   getTokens(email: string): StoredTokens | null {
     return loadAccountTokens(email)
+  }
+
+  getRefreshToken(email: string): string | undefined {
+    const account = this.getTokens(email)
+    if (account?.refreshToken.trim() && (!account.email || account.email === email)) {
+      return account.refreshToken
+    }
+
+    // The legacy file has no account directory to identify its owner.
+    const legacy = loadLegacyTokens()
+    if (legacy?.email === email && legacy.refreshToken.trim()) return legacy.refreshToken
   }
   
   /**

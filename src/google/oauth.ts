@@ -2,6 +2,7 @@
  * OAuth configuration and flow
  */
 
+import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { URL, URLSearchParams } from 'node:url'
 import open from 'open'
@@ -39,11 +40,9 @@ interface OAuthOptions {
   manual?: boolean
 }
 
-interface OAuthResult {
-  success: boolean
-  email?: string
-  error?: string
-}
+type OAuthResult =
+  | { success: true; email: string }
+  | { success: false; error: string }
 
 interface OnboardUserResponse {
   done?: boolean
@@ -61,7 +60,7 @@ interface ProjectIdResult {
  * Generate a random state parameter for CSRF protection
  */
 function generateState(): string {
-  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15)
+  return randomBytes(32).toString('hex')
 }
 
 /**
@@ -136,7 +135,7 @@ async function requestTokens(params: URLSearchParams): Promise<OAuthTokenRespons
 /**
  * Get user email from access token
  */
-async function getUserEmail(accessToken: string): Promise<string | undefined> {
+async function getUserEmail(accessToken: string): Promise<OAuthResult> {
   debug('oauth', 'Fetching user info')
   
   try {
@@ -147,15 +146,19 @@ async function getUserEmail(accessToken: string): Promise<string | undefined> {
       }
     })
     
-    if (response.ok) {
-      const data = await response.json() as { email?: string }
-      return data.email
+    if (!response.ok) {
+      const reason = response.statusText || await response.text()
+      return { success: false, error: `User info request failed: ${response.status} ${reason}`.trim() }
     }
+
+    const data = await response.json() as { email?: string }
+    if (typeof data?.email !== 'string' || !data.email.trim()) {
+      return { success: false, error: 'Google user info did not include an email address.' }
+    }
+    return { success: true, email: data.email.trim() }
   } catch (err) {
-    throw googleNetworkError(err)
+    return { success: false, error: `User info request failed: ${googleNetworkError(err).message}` }
   }
-  
-  return undefined
 }
 
 /**
@@ -347,7 +350,15 @@ async function completeLogin(code: string, redirectUri: string): Promise<OAuthRe
   }))
   
   // Get user email
-  const email = await getUserEmail(tokenResponse.access_token)
+  const user = await getUserEmail(tokenResponse.access_token)
+  if (!user.success) return user
+
+  const { email } = user
+  const manager = getAccountManager()
+  const refreshToken = tokenResponse.refresh_token?.trim() || manager.getRefreshToken(email)
+  if (!refreshToken) {
+    return { success: false, error: 'No refresh token available. Please run antigravity-usage login again.' }
+  }
   
   // Resolve project ID from Cloud Code API (may trigger onboarding if needed)
   let projectId: string | undefined
@@ -367,18 +378,14 @@ async function completeLogin(code: string, redirectUri: string): Promise<OAuthRe
   // Save tokens using account manager
   const tokens: StoredTokens = {
     accessToken: tokenResponse.access_token,
-    refreshToken: tokenResponse.refresh_token || '',
+    refreshToken,
     expiresAt: Date.now() + tokenResponse.expires_in * 1000,
     email,
     projectId
   }
   
-  // Add/update account via account manager
-  if (email) {
-    getAccountManager().addAccount(tokens, email)
-  }
-  
-  return { success: true, email }
+  manager.addAccount(tokens, email)
+  return user
 }
 
 /**
@@ -479,31 +486,37 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
           return
         }
         
+        let result: OAuthResult
         try {
-          // Use common login logic
-          const result = await completeLogin(code, redirectUri)
-          
+          result = await completeLogin(code, redirectUri)
+        } catch (err) {
+          result = { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+        }
+
+        if (result.success) {
+          const email = result.email
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#39;')
           res.writeHead(200, { 'Content-Type': 'text/html' })
           res.end(`
             <html>
               <body style="font-family: system-ui; padding: 40px; text-align: center;">
                 <h1>Login Successful!</h1>
-                <p>You are now logged in${result.email ? ` as <strong>${result.email}</strong>` : ''}.</p>
+                <p>You are now logged in as <strong>${email}</strong>.</p>
                 <p>You can close this window and return to the terminal.</p>
               </body>
             </html>
           `)
-          
-          resolved = true
-          server.close()
-          resolve(result)
-        } catch (err) {
+        } else {
           res.writeHead(500, { 'Content-Type': 'text/html' })
-          res.end('<html><body><h1>Login Failed</h1><p>Token exchange failed.</p></body></html>')
-          resolved = true
-          server.close()
-          resolve({ success: false, error: err instanceof Error ? err.message : 'Unknown error' })
+          res.end('<html><body><h1>Login Failed</h1><p>Check the terminal for details.</p></body></html>')
         }
+        resolved = true
+        server.close()
+        resolve(result)
       }
     })
     

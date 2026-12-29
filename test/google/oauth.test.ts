@@ -3,7 +3,40 @@
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { extractProjectId, pickOnboardTier, refreshAccessToken, resolveProjectId } from '../../src/google/oauth.js'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import open from 'open'
+import { getAccountManager } from '../../src/accounts/manager.js'
+import { getConfigDir, getTokensPath } from '../../src/core/env.js'
+import {
+  extractProjectId, pickOnboardTier, refreshAccessToken, resolveProjectId, startOAuthFlow
+} from '../../src/google/oauth.js'
+
+const page = { writeHead: vi.fn(), end: vi.fn() }
+let callback: (req: { url: string }, res: typeof page) => Promise<void>
+
+vi.mock('node:http', () => ({
+  createServer: (listener?: typeof callback) => {
+    if (listener) callback = listener
+    return {
+      listen: (_port: number, _host: string, ready: () => void) => ready(),
+      address: () => ({ port: 12345 }),
+      close: (done?: () => void) => done?.(),
+      on: vi.fn()
+    }
+  }
+}))
+
+vi.mock('open', () => ({
+  default: vi.fn((url: string) => {
+    const state = new URL(url).searchParams.get('state')
+    return callback({ url: `/callback?code=test&state=${state}` }, page)
+  })
+}))
+
+vi.mock(import('node:crypto'), async importOriginal => ({
+  ...await importOriginal(),
+  randomBytes: (size: number) => Buffer.alloc(size, 0xab)
+}))
 
 describe('OAuth requests', () => {
   beforeEach(() => {
@@ -26,19 +59,124 @@ describe('OAuth requests', () => {
     })
   })
 
-  it.each([
+  const invalidTokenResponses = [
     'not JSON', 'null', '{}',
     '{"access_token":42,"expires_in":60}',
     '{"access_token":"  ","expires_in":60}',
+    '{"access_token":"a","expires_in":60,"refresh_token":42}',
     '{"access_token":"a","expires_in":"60"}',
     '{"access_token":"a","expires_in":0}',
     '{"access_token":"a","expires_in":-1}',
     '{"access_token":"a","expires_in":1e308}',
     '{"access_token":"a","expires_in":1e309}'
-  ])('rejects an invalid token response %s', async body => {
+  ]
+
+  it.each(invalidTokenResponses)('rejects an invalid token response %s', async body => {
     vi.mocked(fetch).mockResolvedValue(new Response(body))
     await expect(refreshAccessToken('refresh')).rejects.toMatchObject({
       name: 'TokenRefreshError', isRetryable: false, message: expect.stringMatching(/invalid/i)
+    })
+  })
+
+  describe('login', () => {
+    const manager = getAccountManager()
+    const email = 'login@example.com'
+    const original = { email, accessToken: 'old', refreshToken: 'saved', expiresAt: 0 }
+    const exchange = { access_token: 'new', expires_in: 3600 }
+
+    beforeEach(() => {
+      vi.clearAllMocks()
+      vi.useFakeTimers()
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each(invalidTokenResponses)('leaves the existing login untouched after a bad exchange %s', async body => {
+      manager.addAccount(original, email)
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(body))
+
+      await expect(startOAuthFlow()).resolves.toMatchObject({ success: false, error: expect.stringMatching(/invalid/i) })
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(manager.getTokens(email)).toEqual(original)
+      expect(page.end).toHaveBeenCalledWith(expect.stringContaining('Login Failed'))
+    })
+
+    it.each([
+      ['HTTP error', new Response('Denied', { status: 403 }), /403.*Denied/],
+      ['network error', new Error('offline'), /offline/],
+      ['missing email', Response.json({}), /email/i],
+      ['blank email', Response.json({ email: '  ' }), /email/i],
+      ['invalid email type', Response.json({ email: 42 }), /email/i]
+    ] as const)('reports a user info %s before onboarding or saving', async (_, response, reason) => {
+      const requests = vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...exchange, refresh_token: 'new' }))
+      if (response instanceof Error) requests.mockRejectedValueOnce(response)
+      else requests.mockResolvedValueOnce(response)
+
+      await expect(startOAuthFlow()).resolves.toMatchObject({ success: false, error: expect.stringMatching(reason) })
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(manager.getAccountEmails()).toEqual([])
+      expect(manager.getActiveEmail()).toBeNull()
+      expect(page.writeHead).toHaveBeenCalledWith(500, expect.anything())
+      expect(page.end).toHaveBeenCalledWith(expect.stringContaining('Login Failed'))
+    })
+
+    it('asks for another login when only a different account has a refresh token', async () => {
+      const other = 'other@example.com'
+      manager.addAccount({ ...original, email: other }, other)
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(Response.json(exchange))
+        .mockResolvedValueOnce(Response.json({ email }))
+
+      await expect(startOAuthFlow()).resolves.toMatchObject({
+        success: false, error: expect.stringMatching(/refresh token.*login again/i)
+      })
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(manager.getAccountEmails()).toEqual([other])
+      expect(manager.getActiveEmail()).toBe(other)
+      expect(page.end).toHaveBeenCalledWith(expect.stringContaining('Login Failed'))
+    })
+
+    it.each([
+      ['account', undefined],
+      ['legacy', undefined],
+      ['account', ''],
+      ['account', '  ']
+    ])('keeps the %s refresh token when Google returns %j', async (source, refresh_token) => {
+      if (source === 'legacy') {
+        mkdirSync(getConfigDir(), { recursive: true })
+        writeFileSync(getTokensPath(), JSON.stringify(original))
+      } else {
+        manager.addAccount(original, email)
+      }
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(Response.json({ ...exchange, refresh_token }))
+        .mockResolvedValueOnce(Response.json({ email }))
+        .mockResolvedValueOnce(Response.json({ cloudaicompanionProject: 'project' }))
+
+      await expect(startOAuthFlow()).resolves.toEqual({ success: true, email })
+      expect(manager.getTokens(email)).toEqual({
+        email, accessToken: 'new', refreshToken: 'saved', expiresAt: Date.now() + 3_600_000, projectId: 'project'
+      })
+      expect(manager.getActiveEmail()).toBe(email)
+      expect(existsSync(getTokensPath())).toBe(false)
+    })
+
+    it('uses random bytes for state and escapes the saved address on the success page', async () => {
+      const address = `a<&>"'@example.com`
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(Response.json({ ...exchange, refresh_token: 'fresh' }))
+        .mockResolvedValueOnce(Response.json({ email: address }))
+        .mockResolvedValueOnce(Response.json({}))
+
+      await expect(startOAuthFlow()).resolves.toEqual({ success: true, email: address })
+      expect(new URL(vi.mocked(open).mock.calls[0][0]).searchParams.get('state')).toBe('ab'.repeat(32))
+      expect(manager.getTokens(address)?.refreshToken).toBe('fresh')
+      expect(page.writeHead).toHaveBeenCalledWith(200, expect.anything())
+      expect(page.end).toHaveBeenCalledWith(expect.stringContaining('Login Successful'))
+      expect(page.end).toHaveBeenCalledWith(expect.stringContaining('a&lt;&amp;&gt;&quot;&#39;@example.com'))
     })
   })
 
