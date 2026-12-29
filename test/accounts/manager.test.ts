@@ -76,6 +76,20 @@ describe('accounts/manager', () => {
       expect(manager.getActiveEmail()).toBe('test@example.com')
     })
 
+    it('should keep the original addedAt when signing in again', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      const addedAt = '2020-01-01T00:00:00.000Z'
+      manager.addAccount(createTestTokens(email), email)
+      storage.saveAccountMetadata(email, { email, addedAt, lastUsed: addedAt })
+
+      manager.addAccount(createTestTokens(email), email)
+
+      const metadata = storage.loadAccountMetadata(email)
+      expect(metadata?.addedAt).toBe(addedAt)
+      expect(metadata?.lastUsed).not.toBe(addedAt)
+    })
+
     it('should set first account as active', () => {
       const manager = getAccountManager()
       

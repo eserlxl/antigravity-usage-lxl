@@ -156,7 +156,7 @@ export class AccountManager {
     const now = new Date().toISOString()
     const metadata: AccountMetadata = {
       email,
-      addedAt: now,
+      addedAt: loadAccountMetadata(email)?.addedAt ?? now,
       lastUsed: now
     }
     saveAccountMetadata(email, metadata)

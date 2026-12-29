@@ -4,8 +4,8 @@
 
 import { fetchQuota, type QuotaMethod } from '../quota/service.js'
 import { printQuotaTable, printQuotaJson } from '../quota/format.js'
-import { getTokenManager, getTokenManagerForAccount, resetTokenManager } from '../google/token-manager.js'
-import { getAccountManager, saveCache, isCacheValid, loadCache, getCacheAge } from '../accounts/index.js'
+import { getTokenManager, getTokenManagerForAccount, type TokenManager } from '../google/token-manager.js'
+import { getAccountManager, saveCache, isCacheValid, loadCache, getCacheAge, updateLastUsed } from '../accounts/index.js'
 import { renderAllQuotaTable, type AllAccountsQuotaResult } from '../render/index.js'
 import { error as logError, debug, info } from '../core/logger.js'
 import {
@@ -33,56 +33,32 @@ interface QuotaOptions {
  * Fetch quota for a single account
  */
 async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
-  // Determine which account to use
-  const manager = getAccountManager()
-  const accountEmail = options.account || manager.getActiveEmail()
-  const originalActiveEmail = manager.getActiveEmail()
-
   // Only Google can select an account. The IDE and agy use their own logins.
   const method = options.account ? 'google' : options.method || 'auto'
+  const accountEmail = options.account ?? getAccountManager().getActiveEmail()
+  let tokenManager: TokenManager | undefined
 
-  // Only check login for google method
-  if (method === 'google') {
-    const tokenManager = options.account
-      ? getTokenManagerForAccount(options.account)
-      : getTokenManager()
-
-    if (!tokenManager.isLoggedIn()) {
+  if (method === 'google' || method === 'auto') {
+    tokenManager = accountEmail ? getTokenManagerForAccount(accountEmail) : getTokenManager()
+    if (method === 'google' && !tokenManager.isLoggedIn()) {
       logError('Not logged in. Run: antigravity-usage login')
       process.exit(1)
     }
   }
 
   try {
-    // Temporarily switch to the target account if needed
-    let accountSwitched = false
+    debug('quota', `Fetching quota via ${method} method...`)
+    const snapshot = await fetchQuota(method, tokenManager)
 
-    if (options.account && options.account !== originalActiveEmail) {
-      debug('quota', `Temporarily switching to account ${options.account} for fetch`)
-      manager.setActiveAccount(options.account)
-      accountSwitched = true
+    if (accountEmail && snapshot.method === 'google') {
+      updateLastUsed(accountEmail)
+      saveCache(accountEmail, snapshot)
     }
 
-    try {
-      debug('quota', `Fetching quota via ${method} method...`)
-      const snapshot = await fetchQuota(method)
-
-      // agy doesn't identify its account, which may differ from the active one.
-      if (accountEmail && snapshot.method !== 'agy') {
-        saveCache(accountEmail, snapshot)
-      }
-
-      if (options.json) {
-        printQuotaJson(snapshot)
-      } else {
-        printQuotaTable(snapshot, { allModels: options.allModels })
-      }
-    } finally {
-      // Always restore original active account
-      if (accountSwitched && originalActiveEmail) {
-        debug('quota', `Restoring active account to ${originalActiveEmail}`)
-        manager.setActiveAccount(originalActiveEmail)
-      }
+    if (options.json) {
+      printQuotaJson(snapshot)
+    } else {
+      printQuotaTable(snapshot, { allModels: options.allModels })
     }
   } catch (err) {
     handleQuotaError(err)
@@ -106,104 +82,48 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
     info('🔄 Refreshing quota data for all accounts...\n')
   }
 
-
-  // IMPORTANT: Fetch sequentially, NOT in parallel
-  // Parallel fetching causes race conditions with account switching
-  const results: AllAccountsQuotaResult[] = []
-
-  for (const email of emails) {
+  async function fetchQuotaForAccount(email: string): Promise<AllAccountsQuotaResult> {
     const isActive = email === activeEmail
+    const cached = loadCache(email)
+    const matches = cached?.method === 'google' && (cached.email === undefined || cached.email === email)
 
-    try {
-      // Check cache first (unless refresh requested)
-      if (!options.refresh && isCacheValid(email)) {
-        const cached = loadCache(email)
-        if (cached) {
-          debug('quota', `Using cached data for ${email}`)
-          results.push({
+    if (options.refresh || !matches || !isCacheValid(email)) {
+      try {
+        debug('quota', `Fetching fresh data for ${email}`)
+        const snapshot = await fetchQuota('google', getTokenManagerForAccount(email))
+        if (snapshot.method === 'google') {
+          updateLastUsed(email)
+          saveCache(email, snapshot)
+        }
+        return { email, isActive, status: 'success', snapshot }
+      } catch (err) {
+        debug('quota', `Error fetching quota for ${email}:`, err)
+        if (!matches) {
+          return {
             email,
             isActive,
-            status: 'cached',
-            snapshot: cached,
-            cacheAge: getCacheAge(email) || 0
-          })
-          continue
+            status: 'error',
+            error: err instanceof Error ? err.message : 'Unknown error'
+          }
         }
       }
-
-      // Fetch fresh data
-      debug('quota', `Fetching fresh data for ${email}`)
-
-      const snapshot = await fetchQuotaForAccount(email)
-
-      // Cache the result
-      saveCache(email, snapshot)
-
-      results.push({
-        email,
-        isActive,
-        status: 'success',
-        snapshot
-      })
-    } catch (err) {
-      debug('quota', `Error fetching quota for ${email}:`, err)
-
-      // Try to use cached data on error
-      const cached = loadCache(email)
-      if (cached) {
-        results.push({
-          email,
-          isActive,
-          status: 'cached',
-          snapshot: cached,
-          cacheAge: getCacheAge(email) || 0
-        })
-      } else {
-        results.push({
-          email,
-          isActive,
-          status: 'error',
-          error: err instanceof Error ? err.message : 'Unknown error'
-        })
-      }
     }
+
+    debug('quota', `Using cached data for ${email}`)
+    return { email, isActive, status: 'cached', snapshot: cached, cacheAge: getCacheAge(email) || 0 }
   }
 
+  const results: AllAccountsQuotaResult[] = []
+  const batchSize = 4
+  for (let i = 0; i < emails.length; i += batchSize) {
+    const batch = emails.slice(i, i + batchSize)
+    results.push(...await Promise.all(batch.map(fetchQuotaForAccount)))
+  }
 
   if (options.json) {
     console.log(JSON.stringify(results, null, 2))
   } else {
     renderAllQuotaTable(results, { allModels: options.allModels })
-  }
-}
-
-/**
- * Fetch quota for a specific account
- */
-async function fetchQuotaForAccount(email: string) {
-  const manager = getAccountManager()
-  const originalActiveEmail = manager.getActiveEmail()
-
-  // Temporarily switch to target account
-  let accountSwitched = false
-  if (email !== originalActiveEmail) {
-    debug('quota', `Switching to ${email} for fetch`)
-    manager.setActiveAccount(email)
-    // CRITICAL: Reset TokenManager singleton so it loads the new account's tokens
-    resetTokenManager()
-    accountSwitched = true
-  }
-
-  try {
-    return await fetchQuota('google')
-  } finally {
-    // Always restore original active account
-    if (accountSwitched && originalActiveEmail) {
-      debug('quota', `Restoring active account to ${originalActiveEmail}`)
-      manager.setActiveAccount(originalActiveEmail)
-      // Reset TokenManager again to pick up original account's tokens
-      resetTokenManager()
-    }
   }
 }
 
@@ -272,6 +192,11 @@ function handleQuotaError(err: unknown): never {
 }
 
 export async function quotaCommand(options: QuotaOptions): Promise<void> {
+  if (options.account !== undefined && (!options.account || !getAccountManager().hasAccount(options.account))) {
+    logError(`Account '${options.account}' not found.`)
+    process.exit(1)
+  }
+
   if (options.all) {
     await fetchAllAccountsQuota(options)
   } else {

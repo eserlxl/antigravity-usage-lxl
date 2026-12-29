@@ -3,7 +3,7 @@
  */
 
 import { debug, warn } from '../core/logger.js'
-import { getTokenManager } from '../google/token-manager.js'
+import { getTokenManager, type TokenManager } from '../google/token-manager.js'
 import {
   CloudCodeClient,
   type FetchAvailableModelsResponse,
@@ -29,9 +29,9 @@ import type { QuotaSnapshot } from './types.js'
 
 export type QuotaMethod = QuotaSnapshot['method'] | 'auto'
 
-export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSnapshot> {
+export async function fetchQuota(method: QuotaMethod = 'auto', tokenManager?: TokenManager): Promise<QuotaSnapshot> {
   if (method === 'local') return fetchQuotaLocal()
-  if (method === 'google') return fetchQuotaGoogle()
+  if (method === 'google') return fetchQuotaGoogle(tokenManager)
 
   let localError: unknown
   let agyError: unknown
@@ -56,12 +56,13 @@ export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSna
     }
   }
 
-  if (!getTokenManager().isLoggedIn()) throw new NoAuthMethodAvailableError()
+  const manager = tokenManager ?? getTokenManager()
+  if (!manager.isLoggedIn()) throw new NoAuthMethodAvailableError()
   debug('service', 'User is logged in, falling back to Google method')
   warn(`Using Google, which may leave out some models and limits.
    IDE: ${firstLine(localError)}
    agy: ${firstLine(agyError)}`)
-  return fetchQuotaGoogle()
+  return fetchQuotaGoogle(manager)
 }
 
 /** A failed command says why on stderr; its message only repeats the command. */
@@ -73,10 +74,9 @@ function firstLine(err: unknown): string {
 /**
  * Fetch quota from Google Cloud Code API
  */
-async function fetchQuotaGoogle(): Promise<QuotaSnapshot> {
+async function fetchQuotaGoogle(tokenManager = getTokenManager()): Promise<QuotaSnapshot> {
   debug('service', 'Fetching quota from Google')
   
-  const tokenManager = getTokenManager()
   const email = tokenManager.getEmail()
   const client = new CloudCodeClient(tokenManager)
   

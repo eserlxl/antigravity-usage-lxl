@@ -102,6 +102,30 @@ describe('quota service', () => {
       expect(result.method).toBe('google')
     })
 
+    it.each(['google', 'auto'] as const)('uses the supplied manager for Google in %s mode', async method => {
+      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(new Error('agy unavailable'))
+      const manager = new tokenManagerModule.TokenManager('other@example.com')
+      vi.mocked(manager.getEmail).mockReturnValue('other@example.com')
+      vi.mocked(manager.isLoggedIn).mockReturnValue(true)
+
+      const result = await fetchQuota(method, manager)
+
+      expect(tokenManagerModule.getTokenManager).not.toHaveBeenCalled()
+      expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalledWith(manager)
+      expect(result).toMatchObject({ method: 'google', email: 'other@example.com' })
+    })
+
+    it('checks the supplied login before falling back to Google', async () => {
+      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(new Error('agy unavailable'))
+      const manager = new tokenManagerModule.TokenManager('other@example.com')
+      vi.mocked(manager.isLoggedIn).mockReturnValue(false)
+
+      await expect(fetchQuota('auto', manager)).rejects.toMatchObject({ name: 'NoAuthMethodAvailableError' })
+      expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
+    })
+
     it('adds the wrapped local summary using the same server and CSRF token', async () => {
       const write = mockResponse({ response: fixture.retrieveUserQuotaSummary })
 

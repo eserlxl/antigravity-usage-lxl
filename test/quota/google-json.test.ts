@@ -1,11 +1,16 @@
+import { readFileSync, writeFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadCache } from '../../src/accounts/index.js'
+import {
+  getAccountManager, loadAccountMetadata, loadCache, saveAccountMetadata, saveCache, setActiveAccountEmail
+} from '../../src/accounts/index.js'
 import { quotaCommand } from '../../src/commands/quota.js'
+import { getGlobalConfigPath } from '../../src/core/env.js'
 import type { LoadCodeAssistResponse } from '../../src/google/cloudcode.js'
 import { saveTokens } from '../../src/google/storage.js'
 import { resetTokenManager } from '../../src/google/token-manager.js'
 import { detectAntigravityProcess } from '../../src/local/index.js'
 import { fetchQuotaAgy } from '../../src/quota/agy.js'
+import * as quotaService from '../../src/quota/service.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
 import fixture from '../fixtures/google-quota.json'
 
@@ -34,23 +39,168 @@ async function runJsonCommand(summary: Response, codeAssist: LoadCodeAssistRespo
 }
 
 describe('quota --json with a saved Google account', () => {
+  const email = 'quota@example.com'
+  const other = 'other@example.com'
+  const past = '2020-01-01T00:00:00.000Z'
+  const tokens = {
+    email, accessToken: `access-${email}`, refreshToken: 'test-refresh', expiresAt: Date.now() + 3_600_000
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(fetchQuotaAgy).mockRejectedValue(new Error('agy unavailable'))
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({})))
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    saveTokens({
-      email: 'quota@example.com',
-      accessToken: 'test-access',
-      refreshToken: 'test-refresh',
-      expiresAt: Date.now() + 3_600_000
-    })
+    saveTokens(tokens)
+    saveAccountMetadata(email, { email, addedAt: past, lastUsed: past })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resetTokenManager()
+  })
+
+  it.each([other, email])('keeps IDE quota for %s out of the Google cache and --all', async ideEmail => {
+    vi.spyOn(quotaService, 'fetchQuota').mockResolvedValueOnce({
+      method: 'local', email: ideEmail, timestamp: past, models: [], planType: 'IDE'
+    })
+
+    await quotaCommand({ json: true })
+
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({ method: 'local', email: ideEmail })
+    expect(loadCache(email)).toBeNull()
+    expect(loadCache(other)).toBeNull()
+    expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
+
+    await quotaCommand({ all: true, json: true })
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[1][0])).toMatchObject([
+      { email, isActive: true, status: 'success', snapshot: { method: 'google', email } }
+    ])
+  })
+
+  it.each([
+    { method: 'local' }, { method: 'agy' }, { method: 'google', email: other }
+  ] as const)('ignores a cached %j even when Google fails', async data => {
+    saveCache(email, { ...data, timestamp: past, models: [] })
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([{ email, status: 'error' }])
+    expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
+  })
+
+  it.each([{}, { email }])('uses Google cache with %j even after a failed refresh', async data => {
+    const snapshot: QuotaSnapshot = { ...data, method: 'google', timestamp: past, models: [] }
+    saveCache(email, snapshot)
+
+    await quotaCommand({ all: true, json: true })
+    expect(fetch).not.toHaveBeenCalled()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    await quotaCommand({ all: true, json: true, refresh: true })
+
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(vi.mocked(console.log).mock.lastCall![0])).toMatchObject([{ email, status: 'cached', snapshot }])
+    expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
+  })
+
+  it('keeps the Google login and cache key together if another terminal switches accounts', async () => {
+    saveTokens({ ...tokens, email: other, accessToken: 'other-access' })
+    const active = vi.spyOn(getAccountManager(), 'getActiveEmail').mockImplementationOnce(() => {
+      setActiveAccountEmail(other)
+      return email
+    })
+
+    await quotaCommand({ json: true })
+
+    expect(active).toHaveBeenCalledOnce()
+    expect(loadCache(email)).toMatchObject({ method: 'google', email })
+    expect(loadAccountMetadata(email)?.lastUsed).not.toBe(past)
+    expect(loadCache(other)).toBeNull()
+    expect(getAccountManager().getActiveEmail()).toBe(other)
+  })
+
+  it('uses the legacy login when there is no active account', async () => {
+    setActiveAccountEmail(null)
+    saveTokens({ ...tokens, email: undefined, accessToken: 'legacy-access' })
+
+    await quotaCommand({ json: true })
+
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer legacy-access' })
+    expect(loadCache(email)).toBeNull()
+  })
+
+  it('rejects an unknown --account before making a request', async () => {
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+
+    await expect(quotaCommand({ account: other, json: true })).rejects.toThrow('exit')
+
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Account '${other}' not found`))
+    expect(fetch).not.toHaveBeenCalled()
+    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(fetchQuotaAgy).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [email, 200], [email, 403], [null, 200], [null, 403]
+  ] as const)('leaves config intact for --account with active %s and HTTP %i', async (activeAccount, status) => {
+    saveTokens({ ...tokens, email: other, accessToken: 'other-access' })
+    saveAccountMetadata(other, { email: other, addedAt: past, lastUsed: past })
+    const config = JSON.stringify({ activeAccount })
+    writeFileSync(getGlobalConfigPath(), config)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(fixture.loadCodeAssist, { status }))
+
+    const command = quotaCommand({ account: other, json: true })
+    if (status === 200) {
+      await command
+      expect(loadCache(other)?.email).toBe(other)
+      expect(loadAccountMetadata(other)?.lastUsed).not.toBe(past)
+    } else {
+      await expect(command).rejects.toThrow('exit')
+      expect(loadCache(other)).toBeNull()
+      expect(loadAccountMetadata(other)?.lastUsed).toBe(past)
+    }
+
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer other-access' })
+    expect(readFileSync(getGlobalConfigPath(), 'utf8')).toBe(config)
+    expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
+    expect(loadCache(email)).toBeNull()
+  })
+
+  it('queries --all four at a time and keeps account order when the first request finishes late', async () => {
+    for (const address of ['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com']) {
+      saveTokens({ ...tokens, email: address, accessToken: `access-${address}` })
+    }
+    const emails = getAccountManager().getAccountEmails()
+    const config = '{"activeAccount":null}'
+    writeFileSync(getGlobalConfigPath(), config)
+    let started = 0
+    let firstBatch = 0
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (!url.endsWith(':loadCodeAssist')) return Response.json({})
+      started++
+      if (started === 1) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        firstBatch = started
+      }
+      return Response.json({ planInfo: { planType: new Headers(init.headers).get('Authorization') } })
+    })
+
+    await quotaCommand({ all: true, json: true })
+
+    expect(firstBatch).toBe(4)
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject(emails.map(address => ({
+      email: address, isActive: false, status: 'success',
+      snapshot: { email: address, planType: `Bearer access-${address}` }
+    })))
+    expect(readFileSync(getGlobalConfigPath(), 'utf8')).toBe(config)
+    expect(loadAccountMetadata(email)?.lastUsed).not.toBe(past)
   })
 
   it.each(['auto', 'agy'] as const)('does not cache an agy snapshot with -m %s', async method => {
