@@ -95,7 +95,6 @@ const accountsCmd = program
 accountsCmd
   .command('list')
   .description('List all accounts')
-  .option('--refresh', 'Show refresh tip')
   .action(listAccountsCommand)
 
 accountsCmd

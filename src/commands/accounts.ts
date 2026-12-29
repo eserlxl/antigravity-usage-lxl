@@ -10,10 +10,6 @@ import { renderAccountsTable } from '../render/table.js'
 import { NetworkError, TokenRefreshError } from '../core/errors.js'
 import { success, warn, error as logError, info } from '../core/logger.js'
 
-interface ListOptions {
-  refresh?: boolean
-}
-
 interface RemoveOptions {
   force?: boolean
 }
@@ -25,15 +21,11 @@ interface RefreshOptions {
 /**
  * List all accounts
  */
-export function listAccountsCommand(options: ListOptions): void {
+export function listAccountsCommand(): void {
   const manager = getAccountManager()
   const summaries = manager.getAccountSummaries()
   
   renderAccountsTable(summaries)
-  
-  if (options.refresh) {
-    info('Use `antigravity-usage quota --all --refresh` to fetch fresh quota data.')
-  }
 }
 
 /**

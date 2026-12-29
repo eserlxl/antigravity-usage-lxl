@@ -5,42 +5,70 @@ Where the numbers come from, when they are cached and what the JSON output holds
 ## The two limits
 
 Antigravity puts models into groups. The models of a group share a five-hour limit and a weekly limit, and either one
-can stop you. The tables show these group limits. The figures that Google reports per model can stay at 100% while the
-group is already partly used, so they are shown only when no group limits are available.
+can stop you. Google's figures per model can stay at 100% while the group is already partly used, so the tables use
+model figures only when the account has no group data.
+
+When groups are available, the single-account table matches model names to group descriptions. Each model shows
+its group's lowest remaining percentage and the corresponding reset time for each window. A model with no matching
+group shows `N/A` for both limits and reset times. A group that matches no model gets its own row.
+
+Without `--all-models`, both tables omit Gemini 2.5 autocomplete models and groups matched only by those models.
+Groups shared with visible models still count. For each account, `--all` shows the lowest remaining percentage
+across visible groups separately for each window. With no groups, it uses the lowest visible model figure.
+`--all-models` has no effect on JSON.
 
 ## The three methods
 
-`-m auto`, the default, tries these in order and uses the first that answers:
+`-m auto`, the default, tries these methods in order and stops at the first with usable figures. A response needs
+at least one quota bucket, valid prompt credits or a model with a remaining fraction. A model explicitly marked
+as exhausted also counts. Without any of these, the method fails.
 
-1. **`local`** asks the server of a running Antigravity IDE. It lists every model.
+1. **`local`** asks the server of a running Antigravity IDE for model and group data.
 2. **`agy`** runs `agy usage --json`, so it works with the IDE closed. Sign in to the Antigravity CLI first. It shows
    one row per group.
-3. **`google`** asks the Google Cloud Code API. Run `antigravity-usage login` first. Google may leave out the Gemini 4
-   models and the Gemini limits, so `auto` prints a warning on stderr that says why the other two failed.
+3. **`google`** asks the Google Cloud Code API if you have signed in with `antigravity-usage login`. Before falling
+   back to Google, `auto` warns on stderr that some models and limits may be missing and explains why the IDE and
+   `agy` failed. Google may omit Gemini 4 models and their quota groups.
 
-`local` and `agy` report the account that the IDE or the CLI is signed in to. Only Google can report a chosen account,
-so `--all` and `--account` always use it, even with `-m agy`. The bars of `--all` show the lowest value over the
-groups that Google returned.
+`-m local`, `-m agy` and `-m google` select a single method with no fallback. The IDE and `agy` use their own logins,
+so `--all` and `--account` always use Google, even with `-m agy`.
 
 ## Caching
 
-Only `--all` reads cached results, for up to five minutes, or longer when a new request fails. `--refresh` skips the
-cache. Results from `agy` are never cached, because it does not say which account they belong to.
+Only Google results for a known account are cached. Single-account quota queries always fetch fresh data and can
+update that cache. The account list shows prompt credits only from a fresh cache.
+
+`quota --all` uses each account's fresh snapshot without contacting Google. A snapshot becomes stale when its
+saved lifetime expires (five minutes by default) or at the first model or group bucket reset after it was saved,
+whichever comes first.
+
+If the snapshot is missing or stale, the command asks Google. If the request fails, it can still use a stale
+snapshot. It ignores entries with an invalid or future `cachedAt` timestamp or a different account email.
+
+`quota --all --refresh` skips the cache even on failure. A successful request still updates the cache. If saving
+fails, the command warns and returns the fresh result.
 
 ## JSON output
 
-`--json` prints one object:
+For one account, `--json` prints a snapshot.
 
 | Field | Meaning |
 |---|---|
 | `timestamp` | When the data was fetched |
-| `method` | Which method answered: `local`, `agy` or `google` |
-| `email` | The account, if known; never set for `agy` |
-| `models` | Figures per model; empty for `agy`. `remainingPercentage` goes from **0 to 1** |
-| `quotaGroups` | The real limits, if available. `remainingPercentage` goes from **0 to 100** |
+| `method` | `local`, `agy` or `google` |
+| `email` | The account, if known. Omitted for `agy` |
+| `planType`, `promptCredits` | Plan and prompt credits, when available |
+| `models` | Figures per model. Empty for `agy`. `remainingPercentage`, when present, goes from **0 to 1** |
+| `quotaGroups` | Shared limits, if available. `remainingPercentage` goes from **0 to 100** |
 
 Each group has `buckets` with a `bucketId`, a `window` (`5h` or `weekly`), `remainingPercentage` and, if known,
-`resetTime`. A missing group or bucket means unknown, not full and not empty.
+`resetTime`. A missing group or bucket means the limit is unknown.
 
-`--all --json` prints a list with one entry per account: `email`, `isActive`, `status` (`success`, `cached` or
-`error`) and `snapshot`, the object above. Cached entries also have `cacheAge` in seconds.
+`--all --json` prints an array with one entry per account, even if every request fails. Each entry has `email`,
+`isActive` and `status`. With no accounts, the command exits with `1` without printing JSON.
+
+| `status` | Other fields |
+|---|---|
+| `success` | `snapshot` with the fresh result |
+| `cached` | `snapshot` and `cacheAge` in whole seconds |
+| `error` | An `error` message and no `snapshot` |

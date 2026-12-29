@@ -40,7 +40,7 @@ describe('login status across commands', () => {
     writeFileSync(join(getAccountDir(email), 'tokens.json'), JSON.stringify(tokens))
     setActiveAccountEmail(email)
 
-    expect(output(() => listAccountsCommand({})).match(/✅|⚠️|❌/g)).toEqual([icon])
+    expect(output(() => listAccountsCommand()).match(/✅|⚠️|❌/g)).toEqual([icon])
     expect(output(() => statusCommand({ all: true })).match(/✅|⚠️|❌/g)).toEqual([icon])
     expect(output(statusCommand)).toContain(single)
     expect(output(() => statusCommand({ account: email }))).toContain(single)

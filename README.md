@@ -3,9 +3,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-20.19%2B%20%7C%2022.13%2B%20%7C%2024%2B-brightgreen.svg)](https://nodejs.org)
 
-See how much of your Google Antigravity quota is left, in the terminal. The table shows both limits that apply to
-each model, the five-hour one and the weekly one, with the time until each resets. It works with the Antigravity IDE
-open or closed.
+See how much of your Google Antigravity quota is left, in the terminal. The table shows the five-hour and weekly
+limits your account reports, with reset times when available. It works with the Antigravity IDE open or closed.
 
 ![Quota table with the five-hour and weekly limit of each model](images/quota.png)
 
@@ -27,7 +26,7 @@ git clone https://github.com/eserlxl/antigravity-usage-lxl.git ~/.local/share/an
 antigravity-usage
 ```
 
-You need no extra login if the Antigravity IDE is running or you are signed in to the Antigravity CLI (`agy`).
+You need no extra login if the Antigravity IDE or the Antigravity CLI (`agy`) can report your quota.
 
 ## Install
 
@@ -45,13 +44,16 @@ antigravity-usage quota --all           # every added account, one row each
 antigravity-usage quota -a <email>      # one added account
 ```
 
-The command asks the running IDE first, then `agy`, then Google. With the IDE closed you see one row per quota group
-instead of one per model. The models of a group share their limits, so no quota is hidden.
+By default the command asks the running IDE first, then `agy`. When `agy` supplies the figures, you see one row
+per quota group. The models in a group share their limits.
+
+If neither returns usable figures and you have signed in with `antigravity-usage login`, the command falls back to
+Google. A warning on stderr explains why the IDE and `agy` failed and says that Google may omit models and limits.
 
 ## Good to know
 
-- **`--all` and `--account` can miss the Gemini limits.** They always ask Google, which may leave out the Gemini 4
-  models and their limits. A full bar there does not prove that the Gemini quota is full.
+- **Google can leave out Gemini 4 models and their quota groups.** `quota --all` and `quota --account` always use
+  Google data. A full bar there does not prove that the Gemini quota is full.
 - **`npm install -g antigravity-usage` installs a different package**: the original project, not this one.
 - **Login tokens are stored unencrypted** in `~/.config/antigravity-usage/`, readable only by your user.
 - **This is not a Google product.** It uses interfaces that Google does not document and can change at any time.
