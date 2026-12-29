@@ -73,7 +73,7 @@ describe('printQuotaTable', () => {
     ])
   })
 
-  it('keeps the original three columns without groups', () => {
+  it('prints prompt credits and keeps the original three columns without groups', () => {
     const snapshot: QuotaSnapshot = {
       timestamp: '2026-01-14T12:00:00.000Z',
       method: 'google',
@@ -90,6 +90,9 @@ describe('printQuotaTable', () => {
           remainingPercentage: 0.85,
           isExhausted: false,
           timeUntilResetMs: 3600000
+        },
+        {
+          label: 'Soon', modelId: 'soon', remainingPercentage: 0.1, isExhausted: false, timeUntilResetMs: 1
         }
       ]
     }
@@ -97,9 +100,11 @@ describe('printQuotaTable', () => {
     printQuotaTable(snapshot)
 
     expect(consoleSpy).toHaveBeenCalledWith('📊 Antigravity Quota Status (via GOOGLE)')
+    expect(consoleSpy).toHaveBeenCalledWith('   Prompt credits: 450 / 500')
     expect(tableRows()).toEqual([
       ['Model', 'Remaining', 'Resets In'],
-      ['Test Model', '🟢 85%', '1h 0m']
+      ['Test Model', '🟢 85%', '1h 0m'],
+      ['Soon', '🔴 10%', '<1m']
     ])
   })
 
@@ -132,7 +137,26 @@ describe('printQuotaTable', () => {
     ])
   })
 
-  it('rejects partial version matches and adds only genuinely unmatched groups', () => {
+  it('uses the lowest bucket and its own reset time for each window', () => {
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [{ label: 'Carbon', modelId: 'carbon', remainingPercentage: 1, isExhausted: false }],
+      quotaGroups: [{
+        displayName: 'Shared',
+        description: 'Carbon, Neon',
+        buckets: [
+          bucket('5h', 95, '2026-12-29T08:00:00Z'), bucket('5h', 20, '2026-12-29T07:00:59Z'),
+          bucket('weekly', 90, '2026-12-30T07:00:00Z'), bucket('weekly', 40, '2026-12-31T09:00:00Z'),
+          bucket('5h', 70), bucket('weekly', 80)
+        ]
+      }]
+    })
+
+    expect(tableRows().slice(1)).toEqual([['Carbon', '🔴 20%', '<1m', '🟠 40%', '2d 2h']])
+  })
+
+  it('leaves missing windows unknown and never uses model figures for unmatched versions', () => {
     printQuotaTable({
       timestamp: '2026-12-29T07:00:00Z',
       method: 'google',
@@ -142,7 +166,7 @@ describe('printQuotaTable', () => {
           resetTime: '2026-12-29T08:15:00Z', timeUntilResetMs: 1000
         },
         { label: 'Claude Opus 5 Preview', modelId: 'preview', remainingPercentage: 0.6, isExhausted: false },
-        { label: 'Carbon', modelId: 'carbon', remainingPercentage: 0.1, isExhausted: false },
+        { label: 'Carbon', modelId: 'carbon', remainingPercentage: 1, isExhausted: false, timeUntilResetMs: 60000 },
         { label: 'Hidden', modelId: 'hidden', isExhausted: false, isAutocompleteOnly: true }
       ],
       quotaGroups: [
@@ -153,9 +177,9 @@ describe('printQuotaTable', () => {
     })
 
     expect(tableRows().slice(1)).toEqual([
-      ['Claude Opus 5.5 (High)', '🟢 80%', '1h 15m', 'N/A', 'N/A'],
-      ['Claude Opus 5 Preview', '🟡 60%', 'N/A', 'N/A', 'N/A'],
-      ['Carbon', '🔴 10%', 'N/A', '🟢 75%', 'N/A'],
+      ['Claude Opus 5.5 (High)', 'N/A', 'N/A', 'N/A', 'N/A'],
+      ['Claude Opus 5 Preview', 'N/A', 'N/A', 'N/A', 'N/A'],
+      ['Carbon', 'N/A', 'N/A', '🟢 75%', 'N/A'],
       ['Older Claude', '❌ EXHAUSTED', 'N/A', 'N/A', 'N/A']
     ])
   })
@@ -222,7 +246,7 @@ describe('printQuotaTable', () => {
     // In this test, visibleModels.length is 1 (Coding Model).
   })
 
-  it('should show autocomplete models when allModels option is true', () => {
+  it.each([false, true])('shows autocomplete models with allModels enabled (grouped %s)', grouped => {
     const snapshot: QuotaSnapshot = {
       timestamp: '2026-01-14T12:00:00.000Z',
       method: 'google',
@@ -233,12 +257,16 @@ describe('printQuotaTable', () => {
           isExhausted: false,
           isAutocompleteOnly: true
         }
-      ]
+      ],
+      quotaGroups: grouped ? [
+        { displayName: 'Autocomplete', description: 'Models: Autocomplete Model', buckets: [bucket('5h', 50)] }
+      ] : []
     }
 
     printQuotaTable(snapshot, { allModels: true })
 
-    const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n')
-    expect(allOutput).toContain('Autocomplete Model')
+    expect(tableRows().slice(1)).toEqual(grouped
+      ? [['Autocomplete Model', '🟡 50%', 'N/A', 'N/A', 'N/A']]
+      : [['Autocomplete Model', 'N/A', 'N/A']])
   })
 })

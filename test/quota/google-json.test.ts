@@ -1,5 +1,6 @@
 import fs, { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   getAccountManager, loadAccountCache, loadAccountMetadata, saveAccountMetadata, saveCache, setActiveAccountEmail
@@ -418,6 +419,33 @@ describe('quota --json with a saved Google account', () => {
         buckets: [{ displayName: 'Weekly Limit Remaining', description: 'Shared weekly quota', remainingPercentage: 0 }]
       }
     ])
+  })
+
+  it('shows Google group limits in both tables when descriptions do not name the models', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(fixture.loadCodeAssist))
+      .mockResolvedValueOnce(Response.json(fixture.fetchAvailableModels))
+      .mockResolvedValueOnce(Response.json(fixture.retrieveUserQuotaSummary))
+    const stdout = vi.mocked(console.log)
+
+    await quotaCommand({ method: 'google' })
+
+    const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+    const rows = output.split('\n').filter(line => line.startsWith('│')).slice(1)
+      .map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
+    expect(rows.map(([label, fiveHour, , weekly]) => [label, fiveHour, weekly])).toEqual([
+      ['Claude Sonnet', 'N/A', 'N/A'],
+      ['Gemini 4 Flash', 'N/A', 'N/A'],
+      ['Gemini Models', '🟢 100%', '🟠 43%'],
+      ['Claude and GPT models', 'N/A', '❌ EXHAUSTED']
+    ])
+    stdout.mockClear()
+
+    await quotaCommand({ all: true })
+
+    const overview = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+    expect(overview).toContain('██████████ 100%')
+    expect(overview).toContain('░░░░░░░░░░ 0%')
   })
 
   it('prints the model snapshot when the summary request fails', async () => {

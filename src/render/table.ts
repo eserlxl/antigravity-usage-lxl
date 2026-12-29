@@ -4,6 +4,7 @@
 
 import Table from 'cli-table3'
 import type { AccountSummary } from '../accounts/types.js'
+import { lowestBucket, quotaGroupRows } from '../quota/format.js'
 import type { QuotaSnapshot } from '../quota/types.js'
 import { modelPercentage } from '../quota/values.js'
 
@@ -21,10 +22,10 @@ function formatRelativeTime(isoDate: string | null): string {
   const hours = Math.floor(diffMs / (1000 * 60 * 60))
   const days = Math.floor(diffMs / (1000 * 60 * 60 * 24))
 
-  if (minutes < 1) return 'Just now'
+  if (minutes < 1) return diffMs > 0 ? '<1m ago' : 'Just now'
   if (minutes < 60) return `${minutes}m ago`
   if (hours < 24) return `${hours}h ago`
-  if (days === 1) return 'Yesterday'
+  if (days === 1) return '1d ago'
   return `${days} days ago`
 }
 
@@ -90,7 +91,7 @@ export function renderAccountsTable(accounts: AccountSummary[]): void {
 
   for (const account of accounts) {
     const nameDisplay = account.isActive
-      ? `${account.email} [*]`
+      ? `[*] ${account.email}`
       : account.email
 
     table.push([
@@ -143,15 +144,12 @@ export interface RenderOptions {
   allModels?: boolean
 }
 
-function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, allModels?: boolean) {
+function quotaColumns(snapshot: QuotaSnapshot | undefined, allModels?: boolean) {
   if (snapshot?.quotaGroups?.length) {
-    const buckets = snapshot.quotaGroups.flatMap(group => group.buckets)
-    const minimum = (window: string) => {
-      const values = buckets.filter(b => b.window === window).map(b => b.remainingPercentage)
-      return values.length ? values.reduce((min, value) => Math.min(min, value)) : undefined
-    }
-    const fiveHour = minimum('5h')
-    const weekly = minimum('weekly')
+    const groups = new Set(quotaGroupRows(snapshot, allModels).map(row => row.group))
+    const buckets = [...groups].flatMap(group => group?.buckets ?? [])
+    const fiveHour = lowestBucket(buckets, '5h')?.remainingPercentage
+    const weekly = lowestBucket(buckets, 'weekly')?.remainingPercentage
     return {
       sortValue: fiveHour ?? -1,
       fiveHour: fiveHour === undefined ? '-' : formatQuotaRemainingBar(fiveHour),
@@ -160,22 +158,14 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, 
   }
 
   const models = snapshot?.models?.filter(m => allModels || !m.isAutocompleteOnly) ?? []
-  const values = models.map(m => modelPercentage(m.remainingPercentage)).filter(value => value !== undefined)
+  const values = models.map(m => m.isExhausted ? 0 : modelPercentage(m.remainingPercentage))
+    .filter(value => value !== undefined)
   const minimum = values.length ? values.reduce((min, value) => Math.min(min, value)) : undefined
-  let fiveHour = '-'
-  let sortValue = minimum ?? -1
-  if (minimum !== 0 && models.some(m => m.isExhausted)) {
-    fiveHour = '❌ EXHAUSTED'
-    sortValue = 0
-  } else if (models.length) {
-    fiveHour = formatQuotaRemainingBar(minimum)
+  return {
+    sortValue: minimum ?? -1,
+    fiveHour: models.length ? formatQuotaRemainingBar(minimum) : '-',
+    weekly: '-'
   }
-
-  // The original single-window table sorts by the first visible model.
-  if (!showWeekly) {
-    sortValue = models[0]?.isExhausted ? 0 : models[0]?.remainingPercentage ?? -1
-  }
-  return { sortValue, fiveHour, weekly: '-' }
 }
 
 /**
@@ -191,7 +181,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
   const showWeekly = results.some(result => result.snapshot?.quotaGroups?.length)
   const sortedResults = results.map(result => ({
     result,
-    ...quotaColumns(result.snapshot, showWeekly, options.allModels)
+    ...quotaColumns(result.snapshot, options.allModels)
   })).sort((a, b) => {
     if (a.result.status === 'error') return b.result.status === 'error' ? 0 : 1
     if (b.result.status === 'error') return -1
@@ -210,7 +200,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
   } else if (totalWidth < 100) {
     colWidths = showWeekly ? [21, 8, 10, 17, 18] : [25, 8, 12, 18]
   } else {
-    colWidths = showWeekly ? [30, 14, 14, 18, 18] : [30, 10, 15, 20]
+    colWidths = showWeekly ? [30, 14, 14, 18, 18] : [30, 14, 15, 20]
   }
 
   const tableOptions: Table.TableConstructorOptions = {
@@ -233,7 +223,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 
   for (const { result, fiveHour, weekly } of sortedResults) {
     const nameDisplay = result.isActive
-      ? `${result.email} [*]`
+      ? `[*] ${result.email}`
       : result.email
 
     if (result.status === 'error') {
@@ -247,9 +237,11 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
       errors.push(`${result.email}: ${result.error}`)
     } else {
       const snapshot = result.snapshot
-      const source = result.status === 'cached'
-        ? `Cached (${formatCacheAge(result.cacheAge)})`
-        : (snapshot?.method.toUpperCase() || '-')
+      let source = snapshot?.method.toUpperCase() || '-'
+      if (result.status === 'cached') {
+        const age = formatCacheAge(result.cacheAge)
+        source = totalWidth < 100 ? `C ${age}` : `Cached (${age})`
+      }
 
       // Get credits
       let credits = '-'
@@ -284,7 +276,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 
 function formatCacheAge(seconds: number | undefined): string {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '?'
-  if (seconds < 60) return `${seconds}s`
+  if (seconds < 60) return seconds > 0 ? '<1m' : '0s'
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
   return `${Math.floor(seconds / 3600)}h`
 }

@@ -18,6 +18,7 @@ export interface FormatOptions {
  */
 function formatTimeUntilReset(ms?: number): string {
   if (ms === undefined || ms <= 0) return 'N/A'
+  if (ms < 60_000) return '<1m'
 
   const hours = Math.floor(ms / (1000 * 60 * 60))
   const minutes = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60))
@@ -48,11 +49,8 @@ function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string 
   return `🔴 ${pct}%`
 }
 
-function formatResetTime(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
-  if (!quota) return 'N/A'
-  const ms = quota.resetTime
-    ? timeUntilResetMs(quota.resetTime)
-    : 'timeUntilResetMs' in quota ? quota.timeUntilResetMs : undefined
+function formatResetTime(bucket?: QuotaGroupBucketInfo): string {
+  const ms = timeUntilResetMs(bucket?.resetTime)
   if (!ms) return 'N/A'
 
   const hours = Math.floor(ms / 3_600_000)
@@ -60,9 +58,47 @@ function formatResetTime(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string 
   return formatTimeUntilReset(ms)
 }
 
-function formatGroupRow(label: string, group?: QuotaGroupSummaryInfo, model?: ModelQuotaInfo): string[] {
-  const fiveHour = group?.buckets.find(bucket => bucket.window === '5h') ?? model
-  const weekly = group?.buckets.find(bucket => bucket.window === 'weekly')
+export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): QuotaGroupBucketInfo | undefined {
+  let lowest: QuotaGroupBucketInfo | undefined
+  for (const bucket of buckets) {
+    if (bucket.window === window && (!lowest || bucket.remainingPercentage < lowest.remainingPercentage)) {
+      lowest = bucket
+    }
+  }
+  return lowest
+}
+
+export function quotaGroupRows(snapshot: QuotaSnapshot, allModels?: boolean) {
+  const groups = snapshot.quotaGroups ?? []
+  const groupByName = new Map<string, QuotaGroupSummaryInfo>()
+  for (const group of groups) {
+    const { description } = group
+    if (typeof description !== 'string') continue
+    for (const entry of description.slice(description.indexOf(':') + 1).split(',')) {
+      const name = entry.trim()
+      if (name) groupByName.set(name, group)
+    }
+  }
+
+  const rows: { label: string; group?: QuotaGroupSummaryInfo }[] = []
+  const unmatched = new Set(groups)
+  for (const model of snapshot.models) {
+    const group = groupByName.get(model.label)
+      ?? groupByName.get(model.label.replace(/ \([^()]+\)$/, ''))
+    // A group matched only by hidden models must not reappear as an unmatched group.
+    if (group) unmatched.delete(group)
+    if (!allModels && model.isAutocompleteOnly) continue
+    rows.push({ label: model.label, group })
+  }
+  for (const group of unmatched) {
+    rows.push({ label: group.displayName, group })
+  }
+  return rows
+}
+
+function formatGroupRow(label: string, buckets: QuotaGroupBucketInfo[] = []): string[] {
+  const fiveHour = lowestBucket(buckets, '5h')
+  const weekly = lowestBucket(buckets, 'weekly')
   return [
     label,
     formatRemaining(fiveHour),
@@ -94,20 +130,14 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
     console.log(`   ${userParts.join(' | ')}`)
   }
 
-  const groups = snapshot.quotaGroups ?? []
-  const groupByName = new Map<string, QuotaGroupSummaryInfo>()
-  for (const group of groups) {
-    const description = group.description ?? ''
-    const colon = description.indexOf(':')
-    if (colon < 0) continue
-    for (const entry of description.slice(colon + 1).split(',')) {
-      const name = entry.trim()
-      if (name) groupByName.set(name, group)
-    }
+  if (snapshot.promptCredits) {
+    const { available, monthly } = snapshot.promptCredits
+    console.log(`   Prompt credits: ${available} / ${monthly}`)
   }
 
+  const hasGroups = snapshot.quotaGroups?.length
   const table = new Table({
-    head: groups.length
+    head: hasGroups
       ? ['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In']
       : ['Model', 'Remaining', 'Resets In'],
     style: {
@@ -116,20 +146,15 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
     }
   })
 
-  const unmatched = new Set(groups)
-  for (const model of snapshot.models) {
-    const group = groupByName.get(model.label)
-      ?? groupByName.get(model.label.replace(/ \([^()]+\)$/, ''))
-    // Hidden autocomplete models still account for their group's limits.
-    if (group) unmatched.delete(group)
-    if (!options.allModels && model.isAutocompleteOnly) continue
-
-    table.push(groups.length
-      ? formatGroupRow(model.label, group, model)
-      : [model.label, formatRemaining(model), formatTimeUntilReset(model.timeUntilResetMs)])
-  }
-  for (const group of unmatched) {
-    table.push(formatGroupRow(group.displayName, group))
+  if (hasGroups) {
+    for (const { label, group } of quotaGroupRows(snapshot, options.allModels)) {
+      table.push(formatGroupRow(label, group?.buckets))
+    }
+  } else {
+    for (const model of snapshot.models) {
+      if (!options.allModels && model.isAutocompleteOnly) continue
+      table.push([model.label, formatRemaining(model), formatTimeUntilReset(model.timeUntilResetMs)])
+    }
   }
 
   if (table.length > 0) {

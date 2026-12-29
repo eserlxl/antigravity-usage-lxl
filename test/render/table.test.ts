@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { renderAllQuotaTable, type AllAccountsQuotaResult } from '../../src/render/table.js'
+import { renderAccountsTable, renderAllQuotaTable, type AllAccountsQuotaResult } from '../../src/render/table.js'
 import type { QuotaGroupSummaryInfo } from '../../src/quota/types.js'
 
 function account(email: string, fractions: number[], quotaGroups?: QuotaGroupSummaryInfo[]): AllAccountsQuotaResult {
@@ -29,18 +29,33 @@ function group(displayName: string, fiveHour: number, weekly: number): QuotaGrou
   }
 }
 
+const columns = process.stdout.columns
+
+afterEach(() => {
+  process.stdout.columns = columns
+  vi.restoreAllMocks()
+})
+
+it('keeps the active marker and short relative times visible in the accounts list', () => {
+  process.stdout.columns = 80
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T07:00:00Z'))
+  const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+  renderAccountsTable([
+    { email: 'long-account-name@example.com', isActive: true, status: 'valid', lastUsed: '2026-12-28T07:00:00Z' },
+    { email: 'recent@example.com', isActive: false, status: 'valid', lastUsed: '2026-12-29T06:59:59Z' }
+  ])
+
+  const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+  expect(output).toContain('[*] long-account')
+  expect(output).toContain('1d ago')
+  expect(output).toContain('<1m ago')
+})
+
 describe('renderAllQuotaTable', () => {
-  const columns = process.stdout.columns
-
-  afterEach(() => {
-    process.stdout.columns = columns
-    vi.restoreAllMocks()
-  })
-
-  function rows(results: AllAccountsQuotaResult[], width = 80) {
+  function rows(results: AllAccountsQuotaResult[], width = 80, allModels = false) {
     process.stdout.columns = width
     const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
-    renderAllQuotaTable(results)
+    renderAllQuotaTable(results, { allModels })
     const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
     const lines = output.split('\n').filter(line => line.startsWith('│'))
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(width)
@@ -48,8 +63,12 @@ describe('renderAllQuotaTable', () => {
   }
 
   it.each([80, 100])('shows complete bars and independent group minima at %i columns', width => {
+    const gemini = group('Gemini', 80, 90)
+    gemini.buckets.push(...group('Gemini', 95, 53).buckets)
+    const claude = group('Claude', 70, 90)
+    claude.buckets.push(...group('Claude', 20, 100).buckets)
     const table = rows([
-      account('low@example.com', [1], [group('Gemini', 80, 53), group('Claude', 20, 90)]),
+      account('low@example.com', [1], [gemini, claude]),
       account('full@example.com', [], [group('Claude', 100, 100)])
     ], width)
 
@@ -58,6 +77,34 @@ describe('renderAllQuotaTable', () => {
       ['full@example.com', 'GOOGLE', '-', '██████████ 100%', '██████████ 100%'],
       ['low@example.com', 'GOOGLE', '-', '██░░░░░░░░ 20%', '█████░░░░░ 53%']
     ])
+  })
+
+  it.each([false, true])('filters autocomplete-only groups and keeps shared groups (allModels %s)', allModels => {
+    const result = account('a@example.com', [1, 1, 1], [
+      { ...group('Shared', 80, 50), description: 'Models: Model 0, Model 1' },
+      { ...group('Autocomplete', 0, 10), description: 'Models: Model 2' }
+    ])
+    result.snapshot!.models[1].isAutocompleteOnly = true
+    result.snapshot!.models[2].isAutocompleteOnly = true
+    result.snapshot!.models[2].label = 'Model 2 (Fast)'
+
+    expect(rows([result], 80, allModels)[1].slice(3)).toEqual(allModels
+      ? ['░░░░░░░░░░ 0%', '█░░░░░░░░░ 10%']
+      : ['████████░░ 80%', '█████░░░░░ 50%'])
+  })
+
+  it('keeps the active marker and cache age readable at 80 columns', () => {
+    const table = rows([
+      {
+        ...account('long-account-name@example.com', [], [group('Gemini', 100, 100)]),
+        status: 'cached', cacheAge: 48 * 3600, isActive: true
+      },
+      { ...account('old@example.com', [0.4]), status: 'cached', cacheAge: 59 }
+    ])
+
+    expect(table[1][0]).toMatch(/^\[\*\] long-account/)
+    expect(table[1][1]).toBe('C 48h')
+    expect(table[2][1]).toBe('C <1m')
   })
 
   it('orders mixed snapshots by the displayed five-hour figure and keeps errors last', () => {
@@ -95,11 +142,15 @@ describe('renderAllQuotaTable', () => {
     ])
   })
 
-  it('honors explicit exhaustion even with a positive fraction', () => {
-    const blocked = account('blocked@example.com', [0.5])
-    blocked.snapshot!.models[0].isExhausted = true
+  it.each([undefined, 0.5])('counts an exhausted model after a full one as zero with fraction %s', fraction => {
+    const blocked = account('blocked@example.com', [1, 0.5])
+    blocked.snapshot!.models[1].isExhausted = true
+    blocked.snapshot!.models[1].remainingPercentage = fraction
 
-    expect(rows([blocked])[1][3]).toBe('❌ EXHAUSTED')
+    expect(rows([blocked, account('low@example.com', [0.1])]).slice(1)).toEqual([
+      ['low@example.com', 'GOOGLE', '-', '█░░░░░░░░░ 10%'],
+      ['blocked@example.com', 'GOOGLE', '-', '░░░░░░░░░░ 0%']
+    ])
   })
 
   it.each([-0.1, 1.1, NaN, Infinity])('still renders the other accounts for invalid fraction %s', fraction => {
@@ -133,11 +184,11 @@ describe('renderAllQuotaTable', () => {
     expect(table[2][4]).toContain('40%')
   })
 
-  it('preserves the original header, model minimum and ordering without groups', () => {
-    expect(rows([account('a@example.com', [0.6], []), account('b@example.com', [1, 0.2])])).toEqual([
+  it('keeps the original header and sorts by the displayed model minimum without groups', () => {
+    expect(rows([account('b@example.com', [1, 0.2]), account('a@example.com', [0.6], [])])).toEqual([
       ['Account', 'Source', 'Credits', 'Quota Remaining'],
-      ['b@example.com', 'GOOGLE', '-', '██░░░░░░░░ 20%'],
-      ['a@example.com', 'GOOGLE', '-', '██████░░░░ 60%']
+      ['a@example.com', 'GOOGLE', '-', '██████░░░░ 60%'],
+      ['b@example.com', 'GOOGLE', '-', '██░░░░░░░░ 20%']
     ])
   })
 })
