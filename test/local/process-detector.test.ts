@@ -22,6 +22,7 @@ describe('process-detector', () => {
       const mockStdout = `
 USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
 user      1001  0.0  0.0   1234   567 ?        S    10:00   0:00 /usr/bin/some-process
+user      1111  0.0  0.0  11576  6284 ?        Ss   10:00   0:00 /bin/bash -c cd /src/antigravity-usage && grep -- --csrf_token x
 user      1234  1.0  2.0 555555 11111 ?        Sl   10:01   0:10 /path/to/antigravity --language-server --csrf_token=abc123token --extension_server_port=42001
 user      9999  0.0  0.0   1111   222 ?        S    10:02   0:00 grep antigravity
 `

@@ -16,6 +16,7 @@ export interface ProbeResult {
   baseUrl: string
   protocol: 'https' | 'http'
   port: number
+  statusCode: number
 }
 
 /**
@@ -33,13 +34,12 @@ export async function probeForConnectAPI(ports: number[], csrfToken?: string, ti
   const probePromises = ports.map(port => probePort(port, csrfToken, timeout))
   const results = await Promise.allSettled(probePromises)
   
-  // Find first successful probe
-  for (let i = 0; i < results.length; i++) {
-    const result = results[i]
-    if (result.status === 'fulfilled' && result.value) {
-      debug('port-prober', `Found working endpoint: ${result.value.baseUrl}`)
-      return result.value
-    }
+  const found = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : [])
+  // One server can listen on several ports and refuse our token on some of them.
+  const best = found.find(result => result.statusCode === 200) ?? found[0]
+  if (best) {
+    debug('port-prober', `Found working endpoint: ${best.baseUrl}`)
+    return best
   }
   
   debug('port-prober', 'No working Connect API endpoint found')
@@ -94,7 +94,8 @@ function probeHttps(port: number, path: string, timeout: number, csrfToken?: str
         resolve({
           baseUrl: `https://127.0.0.1:${port}`,
           protocol: 'https',
-          port
+          port,
+          statusCode: res.statusCode
         })
       } else {
         debug('port-prober', `HTTPS probe on port ${port} (${path}): status ${res.statusCode} - not connect port`)
@@ -160,7 +161,8 @@ function probeHttp(port: number, path: string, timeout: number, csrfToken?: stri
           resolve({
             baseUrl: `http://127.0.0.1:${port}`,
             protocol: 'http',
-            port
+            port,
+            statusCode: res.statusCode
           })
           return
         }

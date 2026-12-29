@@ -220,6 +220,12 @@ function parseUnixProcessLine(line: string): AntigravityProcessInfo | null {
   
   // Command is everything from index 10 onwards
   const commandLine = parts.slice(10).join(' ')
+
+  // A shell or an editor can carry the same words in its arguments.
+  const executable = commandLine.split(' -')[0]
+  if (!/(^|\/)(antigravity|agy|language[-_]server)[^/]*$/i.test(executable)) {
+    return null
+  }
   
   // Extract arguments from command line
   const csrfToken = extractArgument(commandLine, '--csrf_token')

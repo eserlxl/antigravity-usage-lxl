@@ -57,7 +57,8 @@ describe('port-prober', () => {
     expect(result).toEqual({
       baseUrl: 'https://127.0.0.1:42001',
       protocol: 'https',
-      port: 42001
+      port: 42001,
+      statusCode: 200
     })
   })
 
@@ -70,7 +71,8 @@ describe('port-prober', () => {
     expect(result).toEqual({
       baseUrl: 'https://127.0.0.1:42002',
       protocol: 'https',
-      port: 42002
+      port: 42002,
+      statusCode: 401
     })
   })
 
@@ -83,7 +85,8 @@ describe('port-prober', () => {
     expect(result).toEqual({
       baseUrl: 'http://127.0.0.1:42003',
       protocol: 'http',
-      port: 42003
+      port: 42003,
+      statusCode: 200
     })
   })
 
@@ -125,7 +128,17 @@ describe('port-prober', () => {
     expect(result).toEqual({
       baseUrl: 'https://127.0.0.1:3003',
       protocol: 'https',
-      port: 3003
+      port: 3003,
+      statusCode: 200
     })
+  })
+
+  it.each([[34827, 43197], [43197, 34827]])('prefers the port that accepts the token (%i, %i)', async (...ports) => {
+    applyModulePlan(https as any, {})
+    applyModulePlan(http as any, { 34827: { statusCode: 401 }, 43197: { statusCode: 200 } })
+
+    const result = await probeForConnectAPI(ports, 'token')
+
+    expect(result?.baseUrl).toBe('http://127.0.0.1:43197')
   })
 })

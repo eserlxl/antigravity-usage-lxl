@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { debug } from '../../src/core/logger.js'
+import { debug, warn } from '../../src/core/logger.js'
 import { fetchQuotaAgy } from '../../src/quota/agy.js'
 import { fetchQuota } from '../../src/quota/service.js'
 import * as localModule from '../../src/local/index.js'
@@ -221,6 +221,17 @@ describe('quota service', () => {
       expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalledAfter(vi.mocked(fetchQuotaAgy))
       expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.any(Error))
       expect(result.method).toBe('google')
+    })
+
+    it('says why it had to use Google', async () => {
+      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      fakeAgy("echo 'Error: Please sign in.' >&2\nexit 1")
+
+      await fetchQuota()
+
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/IDE: .*not running.*\n +agy: Error: Please sign in\.$/)
+      )
     })
 
     it('kills a hung agy that ignores SIGTERM and falls back to Google', async () => {

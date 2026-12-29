@@ -2,7 +2,7 @@
  * Quota service - orchestrates fetching quota data
  */
 
-import { debug } from '../core/logger.js'
+import { debug, warn } from '../core/logger.js'
 import { getTokenManager } from '../google/token-manager.js'
 import {
   CloudCodeClient,
@@ -33,11 +33,15 @@ export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSna
   if (method === 'local') return fetchQuotaLocal()
   if (method === 'google') return fetchQuotaGoogle()
 
+  let localError: unknown
+  let agyError: unknown
+
   if (method === 'auto') {
     try {
       debug('service', 'Auto mode: trying local method first')
       return await fetchQuotaLocal()
     } catch (err) {
+      localError = err
       debug('service', 'Auto mode: local method failed', err)
     }
   }
@@ -45,6 +49,7 @@ export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSna
   try {
     return await fetchQuotaAgy()
   } catch (err) {
+    agyError = err
     debug('service', 'agy method failed', err)
     if (method === 'agy') {
       throw new Error('`agy usage --json` failed. Check that agy is installed and you are signed in.')
@@ -53,7 +58,16 @@ export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSna
 
   if (!getTokenManager().isLoggedIn()) throw new NoAuthMethodAvailableError()
   debug('service', 'User is logged in, falling back to Google method')
+  warn(`Using Google, which may leave out some models and limits.
+   IDE: ${firstLine(localError)}
+   agy: ${firstLine(agyError)}`)
   return fetchQuotaGoogle()
+}
+
+/** A failed command says why on stderr; its message only repeats the command. */
+function firstLine(err: unknown): string {
+  const { stderr, message } = err as Error & { stderr?: string }
+  return (stderr || message).trim().split('\n')[0]
 }
 
 /**

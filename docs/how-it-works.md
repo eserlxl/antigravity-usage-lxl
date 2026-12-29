@@ -16,7 +16,7 @@ group is already partly used, so they are shown only when no group limits are av
 2. **`agy`** runs `agy usage --json`, so it works with the IDE closed. Sign in to the Antigravity CLI first. It shows
    one row per group.
 3. **`google`** asks the Google Cloud Code API. Run `antigravity-usage login` first. Google may leave out the Gemini 4
-   models and the Gemini limits.
+   models and the Gemini limits, so `auto` prints a warning on stderr that says why the other two failed.
 
 `local` and `agy` report the account that the IDE or the CLI is signed in to. Only Google can report a chosen account,
 so `--all` and `--account` always use it, even with `-m agy`. The bars of `--all` show the lowest value over the
