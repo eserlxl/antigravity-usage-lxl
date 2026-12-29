@@ -9,7 +9,7 @@ import {
   type FetchAvailableModelsResponse,
   type RetrieveUserQuotaSummaryResponse
 } from '../google/cloudcode.js'
-import { parseQuotaSnapshot } from '../google/parser.js'
+import { parseQuotaGroups, parseQuotaSnapshot } from '../google/parser.js'
 import { extractProjectId } from '../google/oauth.js'
 import { 
   detectAntigravityProcess, 
@@ -24,35 +24,35 @@ import {
   PortDetectionError,
   NoAuthMethodAvailableError
 } from '../core/errors.js'
+import { fetchQuotaAgy } from './agy.js'
 import type { QuotaSnapshot } from './types.js'
 
-export type QuotaMethod = 'google' | 'local' | 'auto'
+export type QuotaMethod = QuotaSnapshot['method'] | 'auto'
 
-/**
- * Fetch quota using the specified method
- * @param method Method to use: 'auto' (default), 'google', or 'local'
- */
 export async function fetchQuota(method: QuotaMethod = 'auto'): Promise<QuotaSnapshot> {
+  if (method === 'local') return fetchQuotaLocal()
+  if (method === 'google') return fetchQuotaGoogle()
+
   if (method === 'auto') {
     try {
       debug('service', 'Auto mode: trying local method first')
       return await fetchQuotaLocal()
     } catch (err) {
       debug('service', 'Auto mode: local method failed', err)
-      // Only fallback to Google if user is logged in
-      const tokenManager = getTokenManager()
-      if (tokenManager.isLoggedIn()) {
-        debug('service', 'User is logged in, falling back to Google method')
-        return fetchQuotaGoogle()
-      }
-      // User is not logged in and local failed - throw a helpful error
-      throw new NoAuthMethodAvailableError()
     }
   }
 
-  if (method === 'local') {
-    return fetchQuotaLocal()
+  try {
+    return await fetchQuotaAgy()
+  } catch (err) {
+    debug('service', 'agy method failed', err)
+    if (method === 'agy') {
+      throw new Error('`agy usage --json` failed. Check that agy is installed and you are signed in.')
+    }
   }
+
+  if (!getTokenManager().isLoggedIn()) throw new NoAuthMethodAvailableError()
+  debug('service', 'User is logged in, falling back to Google method')
   return fetchQuotaGoogle()
 }
 
@@ -145,7 +145,13 @@ async function fetchQuotaLocal(): Promise<QuotaSnapshot> {
   
   // Step 5: Parse into QuotaSnapshot
   const snapshot = parseLocalQuotaSnapshot(userStatus)
-  
+
+  try {
+    snapshot.quotaGroups = parseQuotaGroups(await client.retrieveUserQuotaSummary())
+  } catch (err) {
+    debug('service', 'Quota group summary unavailable', err)
+  }
+
   debug('service', 'Local quota snapshot created')
   return snapshot
 }

@@ -102,7 +102,7 @@ export class PortDetectionError extends Error {
 }
 
 export class NoAuthMethodAvailableError extends Error {
-  constructor(message = 'Unable to fetch quota: Antigravity is not running and you are not logged in.\n\nPlease do one of the following:\n  • Run Antigravity in your IDE (VSCode, etc.), or\n  • Login with: antigravity-usage login') {
+  constructor(message = 'Unable to fetch quota. Start Antigravity in your IDE, sign in to the agy CLI, or run `antigravity-usage login`.') {
     super(message)
     this.name = 'NoAuthMethodAvailableError'
   }

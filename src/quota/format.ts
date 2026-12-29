@@ -3,7 +3,7 @@
  */
 
 import Table from 'cli-table3'
-import type { QuotaSnapshot, ModelQuotaInfo } from './types.js'
+import type { QuotaSnapshot, ModelQuotaInfo, QuotaGroupBucketInfo, QuotaGroupSummaryInfo } from './types.js'
 
 /**
  * Options for quota formatting
@@ -30,19 +30,45 @@ function formatTimeUntilReset(ms?: number): string {
 /**
  * Format remaining percentage for display
  */
-function formatRemaining(model: ModelQuotaInfo): string {
-  if (model.isExhausted) {
+function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
+  if (!quota) return 'N/A'
+  const isModel = 'modelId' in quota
+  if ((isModel && quota.isExhausted) || quota.remainingPercentage === 0) {
     return '❌ EXHAUSTED'
   }
-  if (model.remainingPercentage === undefined) {
+  if (quota.remainingPercentage === undefined) {
     return 'N/A'
   }
 
-  const pct = Math.round(model.remainingPercentage * 100)
+  const pct = Math.round(quota.remainingPercentage * (isModel ? 100 : 1))
   if (pct >= 75) return `🟢 ${pct}%`
   if (pct >= 50) return `🟡 ${pct}%`
   if (pct >= 25) return `🟠 ${pct}%`
   return `🔴 ${pct}%`
+}
+
+function formatResetTime(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
+  if (!quota) return 'N/A'
+  const ms = quota.resetTime
+    ? Date.parse(quota.resetTime) - Date.now()
+    : 'timeUntilResetMs' in quota ? quota.timeUntilResetMs : undefined
+  if (!ms) return 'N/A'
+
+  const hours = Math.floor(ms / 3_600_000)
+  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`
+  return formatTimeUntilReset(ms)
+}
+
+function formatGroupRow(label: string, group?: QuotaGroupSummaryInfo, model?: ModelQuotaInfo): string[] {
+  const fiveHour = group?.buckets.find(bucket => bucket.window === '5h') ?? model
+  const weekly = group?.buckets.find(bucket => bucket.window === 'weekly')
+  return [
+    label,
+    formatRemaining(fiveHour),
+    formatResetTime(fiveHour),
+    formatRemaining(weekly),
+    formatResetTime(weekly)
+  ]
 }
 
 /**
@@ -67,27 +93,45 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
     console.log(`   ${userParts.join(' | ')}`)
   }
 
-  const visibleModels = options.allModels
-    ? snapshot.models
-    : snapshot.models.filter(m => !m.isAutocompleteOnly)
-
-  if (visibleModels.length > 0) {
-    const table = new Table({
-      head: ['Model', 'Remaining', 'Resets In'],
-      style: {
-        head: ['cyan'],
-        border: ['gray']
-      }
-    })
-
-    for (const model of visibleModels) {
-      table.push([
-        model.label,
-        formatRemaining(model),
-        formatTimeUntilReset(model.timeUntilResetMs)
-      ])
+  const groups = snapshot.quotaGroups ?? []
+  const groupByName = new Map<string, QuotaGroupSummaryInfo>()
+  for (const group of groups) {
+    const description = group.description ?? ''
+    const colon = description.indexOf(':')
+    if (colon < 0) continue
+    for (const entry of description.slice(colon + 1).split(',')) {
+      const name = entry.trim()
+      if (name) groupByName.set(name, group)
     }
+  }
 
+  const table = new Table({
+    head: groups.length
+      ? ['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In']
+      : ['Model', 'Remaining', 'Resets In'],
+    style: {
+      head: ['cyan'],
+      border: ['gray']
+    }
+  })
+
+  const unmatched = new Set(groups)
+  for (const model of snapshot.models) {
+    const group = groupByName.get(model.label)
+      ?? groupByName.get(model.label.replace(/ \([^()]+\)$/, ''))
+    // Hidden autocomplete models still account for their group's limits.
+    if (group) unmatched.delete(group)
+    if (!options.allModels && model.isAutocompleteOnly) continue
+
+    table.push(groups.length
+      ? formatGroupRow(model.label, group, model)
+      : [model.label, formatRemaining(model), formatTimeUntilReset(model.timeUntilResetMs)])
+  }
+  for (const group of unmatched) {
+    table.push(formatGroupRow(group.displayName, group))
+  }
+
+  if (table.length > 0) {
     console.log(table.toString())
   } else {
     console.log('No model quota information available.')

@@ -2,12 +2,13 @@
  * Tests for quota formatting
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { stripVTControlCharacters } from 'node:util'
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
 import { printQuotaTable, printQuotaJson } from '../../src/quota/format.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
 
 describe('printQuotaJson', () => {
-  let consoleSpy: ReturnType<typeof vi.spyOn>
+  let consoleSpy: MockInstance<typeof console.log>
 
   beforeEach(() => {
     consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => { })
@@ -34,17 +35,31 @@ describe('printQuotaJson', () => {
 })
 
 describe('printQuotaTable', () => {
-  let consoleSpy: ReturnType<typeof vi.spyOn>
+  let consoleSpy: MockInstance<typeof console.log>
 
   beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-29T07:00:00Z'))
     consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => { })
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     consoleSpy.mockRestore()
   })
 
-  it('should output table format', () => {
+  function tableRows() {
+    const output = consoleSpy.mock.calls.map(c => c[0]).join('\n')
+    return stripVTControlCharacters(output).split('\n')
+      .filter(line => line.startsWith('│'))
+      .map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
+  }
+
+  function bucket(window: string, remainingPercentage: number, resetTime?: string) {
+    return { bucketId: window, displayName: window, window, remainingPercentage, resetTime }
+  }
+
+  it('keeps the original three columns without groups', () => {
     const snapshot: QuotaSnapshot = {
       timestamp: '2026-01-14T12:00:00.000Z',
       method: 'google',
@@ -67,14 +82,81 @@ describe('printQuotaTable', () => {
 
     printQuotaTable(snapshot)
 
-    // Verify console was called multiple times (header, table)
-    expect(consoleSpy.mock.calls.length).toBeGreaterThan(2)
+    expect(consoleSpy).toHaveBeenCalledWith('📊 Antigravity Quota Status (via GOOGLE)')
+    expect(tableRows()).toEqual([
+      ['Model', 'Remaining', 'Resets In'],
+      ['Test Model', '🟢 85%', '1h 0m']
+    ])
+  })
 
-    // Check that some expected content is in the output
-    const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n')
-    expect(allOutput).toContain('Antigravity')
-    expect(allOutput).toContain('Test Model')
-    expect(allOutput).toContain('85%')
+  it('uses both shared limits for variants and exact names with parentheses', () => {
+    printQuotaTable({
+      timestamp: '2026-12-29T06:45:00Z',
+      method: 'local',
+      models: ['Claude Opus 5.5 (High)', 'Orchestrator (Neon)', 'Gemini Neon (High)'].map(label => ({
+        label, modelId: label, remainingPercentage: 1, isExhausted: false, resetTime: '2026-12-29T12:00:00Z'
+      })),
+      quotaGroups: [
+        {
+          displayName: 'Claude and GPT models',
+          description: 'Models within this group: Claude Sonnet 5.5, Claude Opus 5.5',
+          buckets: [bucket('weekly', 53, '2027-01-02T19:43:52Z'), bucket('5h', 94, '2026-12-29T07:18:28Z')]
+        },
+        {
+          displayName: 'Gemini Models',
+          description: 'Models within this group: Gemini Neon, Orchestrator (Neon)',
+          buckets: [bucket('5h', 34, '2026-12-29T09:30:00Z'), bucket('weekly', 0, '2026-12-30T07:00:00Z')]
+        }
+      ]
+    })
+
+    expect(tableRows()).toEqual([
+      ['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In'],
+      ['Claude Opus 5.5 (High)', '🟢 94%', '18m', '🟡 53%', '4d 12h'],
+      ['Orchestrator (Neon)', '🟠 34%', '2h 30m', '❌ EXHAUSTED', '1d 0h'],
+      ['Gemini Neon (High)', '🟠 34%', '2h 30m', '❌ EXHAUSTED', '1d 0h']
+    ])
+  })
+
+  it('rejects partial version matches and adds only genuinely unmatched groups', () => {
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [
+        {
+          label: 'Claude Opus 5.5 (High)', modelId: 'opus', remainingPercentage: 0.8, isExhausted: false,
+          resetTime: '2026-12-29T08:15:00Z', timeUntilResetMs: 1000
+        },
+        { label: 'Claude Opus 5 Preview', modelId: 'preview', remainingPercentage: 0.6, isExhausted: false },
+        { label: 'Carbon', modelId: 'carbon', remainingPercentage: 0.1, isExhausted: false },
+        { label: 'Hidden', modelId: 'hidden', isExhausted: false, isAutocompleteOnly: true }
+      ],
+      quotaGroups: [
+        { displayName: 'Older Claude', description: 'Models: Claude Opus 5', buckets: [bucket('5h', 0)] },
+        { displayName: 'Gemini', description: 'Models: Carbon', buckets: [bucket('weekly', 75)] },
+        { displayName: 'Autocomplete', description: 'Models: Hidden', buckets: [bucket('weekly', 99)] }
+      ]
+    })
+
+    expect(tableRows().slice(1)).toEqual([
+      ['Claude Opus 5.5 (High)', '🟢 80%', '1h 15m', 'N/A', 'N/A'],
+      ['Claude Opus 5 Preview', '🟡 60%', 'N/A', 'N/A', 'N/A'],
+      ['Carbon', '🔴 10%', 'N/A', '🟢 75%', 'N/A'],
+      ['Older Claude', '❌ EXHAUSTED', 'N/A', 'N/A', 'N/A']
+    ])
+  })
+
+  it('shows groups even if there are no models and ignores past reset times', () => {
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [],
+      quotaGroups: [
+        { displayName: 'Gemini Models', buckets: [bucket('weekly', 1, '2026-12-29T06:00:00Z')] }
+      ]
+    })
+
+    expect(tableRows().slice(1)).toEqual([['Gemini Models', 'N/A', 'N/A', '🔴 1%', 'N/A']])
   })
 
   it('should handle exhausted models', () => {

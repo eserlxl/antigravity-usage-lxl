@@ -27,8 +27,8 @@ A fast, lightweight, and powerful CLI tool to track your Antigravity model quota
 ## Fork notes
 
 - This fork includes local daemon discovery and Gemini 4 model support from Hsinchu-AI-Developer.
-- The Google method includes five-hour and weekly `quotaGroups` in `--json` output when the account summary is available, using work from upstream PR #23. Bucket percentages use 0–100. Model fractions use 0–1.
-- Tests use temporary home and config directories and a fake crontab.
+- All three methods show five-hour and weekly limits in quota tables and include `quotaGroups` in `--json` when available (based on upstream PR #23). Buckets use 0–100 and models use 0–1.
+- Tests use temporary home and config directories and fake `agy` and `crontab` executables.
 
 ## Quick Start (No Login Required) 🚀
 
@@ -53,7 +53,7 @@ That's it! The tool automatically connects to your local Antigravity server to f
 
 ## Power User Guide ⚡️
 
-Want to check quota for **multiple accounts** or when your IDE is closed?
+Use a Google login to check **multiple accounts** or to check quota without the IDE or `agy`.
 
 ### 1. Login with Google
 ```bash
@@ -81,16 +81,13 @@ antigravity-usage quota --all
 
 ## How It Works 🛠️
 
-Antigravity Usage employs a smart "Dual-Fetch" strategy to ensure you always get data:
+By default, `antigravity-usage quota` uses `-m auto` and tries these methods in order.
 
-1.  **Local Mode (Priority)**: First, it tries to connect to the Antigravity Language Server running inside your IDE.
-    *   **Pros**: Fast, works offline, no extra login required.
-    *   **Cons**: IDE must be open.
-2.  **Cloud Mode (Fallback)**: If Local Mode fails (or if managing multiple accounts), it uses the Google Cloud Code API.
-    *   **Pros**: Works anywhere, supports multiple accounts.
-    *   **Cons**: Requires one-time login.
+1. **`local`** reads quota from the Antigravity language server in your running IDE.
+2. **`agy`** runs `agy usage --json` when the IDE is closed or unavailable. Sign in to the Antigravity CLI (`agy`) to see one row per quota group, including Gemini. This works without a separate `antigravity-usage login`.
+3. **`google`** calls the Google Cloud Code API if you've run `antigravity-usage login`.
 
-By default, `antigravity-usage` runs in **Auto Mode**, seamlessly switching between these methods.
+`--all` and `--account` always fetch through Google, even with `-m agy`. The API can omit Gemini 4 models and the Gemini limits.
 
 ---
 
@@ -121,7 +118,7 @@ Designed for plane rides and spotty wifi.
 
 ### ⚡️ Smart Caching
 To keep the CLI snappy and avoid hitting API rate limits:
-- Quota data is cached for **5 minutes**.
+- Quota data is cached for **5 minutes**. Results from `agy` are never cached because it doesn't report the account email.
 - Use the `--refresh` flag to force a new fetch:
     ```bash
     antigravity-usage quota --refresh
@@ -141,13 +138,14 @@ antigravity-usage quota --all-models
 ## Command Reference
 
 ### `antigravity-usage` (Default)
-Alias for `quota`. Fetches and displays usage data.
+Alias for `quota`. Use `-m` or `--method` to select `auto` (default), `local`, `agy`, or `google`.
 
 ```bash
-antigravity-usage                   # Auto-detect (Local -> Cloud)
+antigravity-usage                   # Try local, then agy, then Google
 antigravity-usage --all             # Fetch ALL accounts
 antigravity-usage --method local    # Force local IDE connection
-antigravity-usage --method google   # Force google IDE connection
+antigravity-usage --method agy      # Use the Antigravity CLI's signed-in account
+antigravity-usage --method google   # Use the Google Cloud Code API
 antigravity-usage --all-models      # Show ALL models (including autocomplete)
 antigravity-usage --json            # Output JSON for scripts
 antigravity-usage --version         # Show version number

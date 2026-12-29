@@ -4,7 +4,7 @@
 
 export interface QuotaSnapshot {
   timestamp: string
-  method: 'google' | 'local'
+  method: 'google' | 'local' | 'agy'
   email?: string
   planType?: string
   promptCredits?: PromptCreditsInfo

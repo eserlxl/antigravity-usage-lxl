@@ -73,7 +73,7 @@ export function renderAccountsTable(accounts: AccountSummary[]): void {
   // If extremely small, let cli-table handle auto-sizing (pass undefined)
   const finalColWidths = totalWidth < 60 ? undefined : colWidths
 
-  const tableOptions: any = {
+  const tableOptions: Table.TableConstructorOptions = {
     head: ['Account', 'Status', 'Credits', 'Last Used'],
     style: {
       head: ['cyan'],
@@ -141,6 +141,41 @@ export interface RenderOptions {
   allModels?: boolean
 }
 
+function quotaColumns(snapshot: QuotaSnapshot | undefined, showWeekly: boolean, allModels?: boolean) {
+  if (snapshot?.quotaGroups?.length) {
+    const buckets = snapshot.quotaGroups.flatMap(group => group.buckets)
+    const minimum = (window: string) => {
+      const values = buckets.filter(b => b.window === window).map(b => b.remainingPercentage)
+      return values.length ? Math.min(...values) : undefined
+    }
+    const fiveHour = minimum('5h')
+    const weekly = minimum('weekly')
+    return {
+      sortValue: fiveHour ?? -1,
+      fiveHour: fiveHour === undefined ? '-' : formatQuotaRemainingBar(fiveHour),
+      weekly: weekly === undefined ? '-' : formatQuotaRemainingBar(weekly)
+    }
+  }
+
+  const models = snapshot?.models?.filter(m => allModels || !m.isAutocompleteOnly) ?? []
+  const values = models.map(m => m.remainingPercentage).filter(value => value !== undefined)
+  const minimum = values.length ? Math.min(...values) * 100 : undefined
+  let fiveHour = '-'
+  let sortValue = minimum ?? -1
+  if (minimum === undefined && models.some(m => m.isExhausted)) {
+    fiveHour = '❌ EXHAUSTED'
+    sortValue = 0
+  } else if (models.length) {
+    fiveHour = formatQuotaRemainingBar(minimum)
+  }
+
+  // The original single-window table sorts by the first visible model.
+  if (!showWeekly) {
+    sortValue = models[0]?.isExhausted ? 0 : models[0]?.remainingPercentage ?? -1
+  }
+  return { sortValue, fiveHour, weekly: '-' }
+}
+
 /**
  * Render quota for all accounts as a table
  */
@@ -151,31 +186,14 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
     return
   }
 
-  // Sort by quota remaining (highest to lowest)
-  const sortedResults = [...results].sort((a, b) => {
-    // Errors go last
-    if (a.status === 'error' && b.status !== 'error') return 1
-    if (a.status !== 'error' && b.status === 'error') return -1
-    if (a.status === 'error' && b.status === 'error') return 0
-
-    // Get remaining percentage for comparison
-    const getRemaining = (result: AllAccountsQuotaResult): number => {
-      // Filter out autocomplete models if requested
-      const models = options.allModels
-        ? result.snapshot?.models
-        : result.snapshot?.models?.filter(m => !m.isAutocompleteOnly)
-
-      const firstModel = models?.[0]
-      if (!firstModel) return -1
-      if (firstModel.isExhausted) return 0
-      return firstModel.remainingPercentage ?? -1
-    }
-
-    const aRemaining = getRemaining(a)
-    const bRemaining = getRemaining(b)
-
-    // Sort descending (highest first)
-    return bRemaining - aRemaining
+  const showWeekly = results.some(result => result.snapshot?.quotaGroups?.length)
+  const sortedResults = results.map(result => ({
+    result,
+    ...quotaColumns(result.snapshot, showWeekly, options.allModels)
+  })).sort((a, b) => {
+    if (a.result.status === 'error') return b.result.status === 'error' ? 0 : 1
+    if (b.result.status === 'error') return -1
+    return b.sortValue - a.sortValue
   })
 
   console.log('\n📊 Quota Overview - All Accounts')
@@ -183,25 +201,20 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 
   const totalWidth = process.stdout.columns || 80
 
-  // Calculate responsive widths
-  // Standard: [30, 10, 15, 20] = ~75 content + 13 border = 88 chars
-
   let colWidths: number[] | undefined
 
   if (totalWidth < 80) {
-    // Very small: auto-size or strict truncation
     colWidths = undefined
   } else if (totalWidth < 100) {
-    // Compact mode
-    colWidths = [25, 8, 12, 18]
+    colWidths = showWeekly ? [21, 8, 10, 17, 18] : [25, 8, 12, 18]
   } else {
-    // Spacious mode (fill remaining space with email column?)
-    // For now keep standard spacious defaults
-    colWidths = [30, 10, 15, 20]
+    colWidths = showWeekly ? [30, 14, 14, 18, 18] : [30, 10, 15, 20]
   }
 
-  const tableOptions: any = {
-    head: ['Account', 'Source', 'Credits', 'Quota Remaining'],
+  const tableOptions: Table.TableConstructorOptions = {
+    head: showWeekly
+      ? ['Account', 'Source', 'Credits', '5h Remaining', 'Weekly Remaining']
+      : ['Account', 'Source', 'Credits', 'Quota Remaining'],
     style: {
       head: ['cyan'],
       border: ['gray']
@@ -216,7 +229,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 
   const errors: string[] = []
 
-  for (const result of sortedResults) {
+  for (const { result, fiveHour, weekly } of sortedResults) {
     const nameDisplay = result.isActive
       ? `${result.email} [*]`
       : result.email
@@ -226,7 +239,8 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
         nameDisplay,
         '-',
         '-',
-        result.error || 'Error'
+        result.error || 'Error',
+        ...(showWeekly ? ['-'] : [])
       ])
       errors.push(`${result.email}: ${result.error}`)
     } else {
@@ -242,35 +256,12 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
         credits = `${pc.available} / ${pc.monthly}`
       }
 
-      // Show the MINIMUM remaining percentage across relevant models
-      // (This is the most constrained/concerning value for the user)
-      let quotaRemaining = '-'
-      const models = snapshot?.models || []
-      const relevantModels = options.allModels
-        ? models
-        : models.filter(m => !m.isAutocompleteOnly)
-
-      if (relevantModels.length > 0) {
-        // Find minimum remaining percentage among relevant models
-        const percentages = relevantModels
-          .filter(m => m.remainingPercentage !== undefined)
-          .map(m => m.remainingPercentage!)
-
-        if (percentages.length > 0) {
-          const minRemaining = Math.min(...percentages)
-          quotaRemaining = formatQuotaRemainingBar(minRemaining * 100)
-        } else if (relevantModels.some(m => m.isExhausted)) {
-          quotaRemaining = '❌ EXHAUSTED'
-        } else {
-          quotaRemaining = formatQuotaRemainingBar(undefined)
-        }
-      }
-
       table.push([
         nameDisplay,
         source,
         credits,
-        quotaRemaining
+        fiveHour,
+        ...(showWeekly ? [weekly] : [])
       ])
     }
   }

@@ -5,6 +5,7 @@
 import https from 'https'
 import http from 'http'
 import { debug } from '../core/logger.js'
+import type { RetrieveUserQuotaSummaryResponse } from '../google/cloudcode.js'
 
 export interface ConnectUserStatus {
   // Basic status fields
@@ -96,6 +97,13 @@ export class ConnectClient {
     
     throw new Error('Could not fetch user status from Connect RPC endpoint')
   }
+
+  async retrieveUserQuotaSummary(): Promise<RetrieveUserQuotaSummaryResponse> {
+    const endpoint = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary'
+    // Without this the server can answer from a cache that outlives a quota reset.
+    const result = await this.request('POST', endpoint, { forceRefresh: true }) as { response: RetrieveUserQuotaSummaryResponse }
+    return result.response
+  }
   
   /**
    * Make an HTTP(S) request to the Connect API
@@ -129,7 +137,8 @@ export class ConnectClient {
       
       const req = protocol.request(options, (res) => {
         let data = ''
-        
+
+        res.on('error', reject)
         res.on('data', (chunk) => {
           data += chunk
         })

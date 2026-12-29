@@ -2,7 +2,7 @@
  * antigravity-usage CLI entry point
  */
 
-import { Command } from 'commander'
+import { Command, Option } from 'commander'
 import { version } from './version'
 import { setDebugMode } from './core/logger.js'
 
@@ -18,7 +18,7 @@ const program = new Command()
 
 program
   .name('antigravity-usage')
-  .description('CLI tool to check Antigravity model quota via Google Cloud Code API')
+  .description('CLI tool to check Antigravity model quota')
   .version(version)
   .option('--debug', 'Enable debug mode')
   .hook('preAction', (thisCommand) => {
@@ -57,7 +57,8 @@ program
   .command('quota', { isDefault: true })
   .description('Fetch and display quota information')
   .option('--json', 'Output as JSON')
-  .option('-m, --method <method>', 'Method to use: auto (default), local, or google', 'auto')
+  .addOption(new Option('-m, --method <method>', 'Quota method')
+    .choices(['auto', 'local', 'agy', 'google']).default('auto'))
   .option('--all', 'Show quota for all accounts')
   .option('-a, --account <email>', 'Show quota for specific account')
   .option('--refresh', 'Force refresh (ignore cache)')

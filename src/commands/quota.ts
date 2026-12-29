@@ -38,13 +38,8 @@ async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
   const accountEmail = options.account || manager.getActiveEmail()
   const originalActiveEmail = manager.getActiveEmail()
 
-  // Force google method when --account is specified
-  // (local method always uses IDE's logged-in account)
-  let method = options.method || 'auto'
-  if (options.account && method !== 'google') {
-    debug('quota', `Account specified, forcing google method (local uses IDE account)`)
-    method = 'google'
-  }
+  // Only Google can select an account. The IDE and agy use their own logins.
+  const method = options.account ? 'google' : options.method || 'auto'
 
   // Only check login for google method
   if (method === 'google') {
@@ -72,8 +67,8 @@ async function fetchSingleAccountQuota(options: QuotaOptions): Promise<void> {
       debug('quota', `Fetching quota via ${method} method...`)
       const snapshot = await fetchQuota(method)
 
-      // Cache the result if we have an account email
-      if (accountEmail) {
+      // agy doesn't identify its account, which may differ from the active one.
+      if (accountEmail && snapshot.method !== 'agy') {
         saveCache(accountEmail, snapshot)
       }
 
@@ -139,7 +134,7 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
       // Fetch fresh data
       debug('quota', `Fetching fresh data for ${email}`)
 
-      const snapshot = await fetchQuotaForAccount(email, options.method || 'auto')
+      const snapshot = await fetchQuotaForAccount(email)
 
       // Cache the result
       saveCache(email, snapshot)
@@ -185,20 +180,9 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
 /**
  * Fetch quota for a specific account
  */
-async function fetchQuotaForAccount(email: string, method: QuotaMethod): Promise<any> {
+async function fetchQuotaForAccount(email: string) {
   const manager = getAccountManager()
   const originalActiveEmail = manager.getActiveEmail()
-
-  // CRITICAL: Local method always returns IDE's logged-in account data
-  // We CANNOT use local method for non-IDE accounts in multi-account mode
-  // Force Google API method to ensure we get the correct account's data
-  let effectiveMethod = method
-
-  if (method === 'auto' || method === 'local') {
-    // Always use Google API for multi-account to avoid cache pollution
-    effectiveMethod = 'google'
-    debug('quota', `Forcing Google API for multi-account fetch (email: ${email})`)
-  }
 
   // Temporarily switch to target account
   let accountSwitched = false
@@ -211,8 +195,7 @@ async function fetchQuotaForAccount(email: string, method: QuotaMethod): Promise
   }
 
   try {
-    const snapshot = await fetchQuota(effectiveMethod)
-    return snapshot
+    return await fetchQuota('google')
   } finally {
     // Always restore original active account
     if (accountSwitched && originalActiveEmail) {
@@ -228,7 +211,6 @@ async function fetchQuotaForAccount(email: string, method: QuotaMethod): Promise
  * Handle quota errors
  */
 function handleQuotaError(err: unknown): never {
-  // Auto mode: both methods unavailable
   if (err instanceof NoAuthMethodAvailableError) {
     logError(err.message)
     process.exit(1)

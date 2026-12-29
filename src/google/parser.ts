@@ -78,21 +78,42 @@ function parsePromptCredits(response: LoadCodeAssistResponse): PromptCreditsInfo
   }
 }
 
+export function parseQuotaGroups(summary: RetrieveUserQuotaSummaryResponse): QuotaGroupSummaryInfo[] {
+  if (!Array.isArray(summary?.groups)) {
+    throw new Error('Invalid quota group summary')
+  }
+  return summary.groups.map(parseQuotaGroup)
+}
+
 function parseQuotaGroup(group: QuotaGroup): QuotaGroupSummaryInfo {
+  if (
+    typeof group.displayName !== 'string' ||
+    (group.description !== undefined && typeof group.description !== 'string') ||
+    (group.buckets !== undefined && !Array.isArray(group.buckets))
+  ) {
+    throw new Error('Invalid quota group')
+  }
   return {
     displayName: group.displayName,
     description: group.description,
     buckets: (group.buckets ?? []).map(bucket => {
       // Proto3 may omit the fraction when a bucket is exhausted.
-      const fraction = bucket.remainingFraction ?? 0
-      if (!Number.isFinite(fraction)) {
-        throw new Error('Invalid quota bucket fraction')
+      const { remainingFraction: fraction = 0, resetTime } = bucket
+      if (
+        !Number.isFinite(fraction) ||
+        typeof bucket.window !== 'string' ||
+        typeof bucket.bucketId !== 'string' ||
+        typeof bucket.displayName !== 'string' ||
+        (bucket.description !== undefined && typeof bucket.description !== 'string') ||
+        (resetTime !== undefined && (typeof resetTime !== 'string' || isNaN(Date.parse(resetTime))))
+      ) {
+        throw new Error('Invalid quota bucket')
       }
       return {
         bucketId: bucket.bucketId,
         displayName: bucket.displayName,
         window: bucket.window,
-        resetTime: bucket.resetTime,
+        resetTime,
         description: bucket.description,
         remainingPercentage: Math.round(Math.max(0, Math.min(1, fraction)) * 100)
       }
@@ -165,9 +186,9 @@ export function parseQuotaSnapshot(
     promptCredits,
     models
   }
-  if (quotaSummary?.groups) {
+  if (quotaSummary) {
     try {
-      snapshot.quotaGroups = quotaSummary.groups.map(parseQuotaGroup)
+      snapshot.quotaGroups = parseQuotaGroups(quotaSummary)
     } catch (err) {
       debug('parser', 'Could not parse quota groups', err)
     }
