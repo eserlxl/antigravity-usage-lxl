@@ -57,8 +57,14 @@ export function getAccountsDir(): string {
  * @param email Account email address
  */
 export function getAccountDir(email: string): string {
-  // Sanitize email for filesystem (replace special chars)
-  const safeName = email.replace(/[^a-zA-Z0-9@._-]/g, '_')
+  if (!email || email === '.' || email === '..') {
+    throw new Error('Invalid account directory name')
+  }
+
+  const safeName = email.replace(/[^a-zA-Z0-9@._-]/gu, char => {
+    const encoded = encodeURIComponent(char)
+    return encoded === char ? `%${char.charCodeAt(0).toString(16).toUpperCase()}` : encoded
+  })
   return join(getAccountsDir(), safeName)
 }
 

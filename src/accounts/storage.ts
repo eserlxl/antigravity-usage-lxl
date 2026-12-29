@@ -2,12 +2,71 @@
  * Account storage - file-based operations for multi-account
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, join } from 'node:path'
 import { getAccountsDir, getAccountDir } from '../core/env.js'
-import { debug } from '../core/logger.js'
+import { debug, warn } from '../core/logger.js'
 import type { StoredTokens } from '../quota/types.js'
 import type { AccountMetadata, CachedQuota } from './types.js'
+
+const migratedDirs = new Set<string>()
+
+function readAccountDirs(accountsDir: string): string[] {
+  try {
+    return readdirSync(accountsDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => join(accountsDir, entry.name))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+}
+
+function readStoredEmail(dir: string): string | undefined {
+  for (const file of ['metadata.json', 'tokens.json']) {
+    try {
+      const email = JSON.parse(readFileSync(join(dir, file), 'utf-8'))?.email
+      if (typeof email === 'string' && email) return email
+    } catch (err) {
+      if (err instanceof SyntaxError || (err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw err
+    }
+  }
+}
+
+// A legacy directory may occupy the name of a different account about to be added.
+function migrateAccountDirs(): string[] | undefined {
+  const accountsDir = getAccountsDir()
+  if (migratedDirs.has(accountsDir)) return
+
+  const dirs = readAccountDirs(accountsDir)
+  for (const [index, dir] of dirs.entries()) {
+    const email = readStoredEmail(dir)
+    if (!email) continue
+
+    const target = getAccountDir(email)
+    if (target === dir) continue
+    if (lstatSync(target, { throwIfNoEntry: false })) {
+      warn(`Leaving ${dir} in place because ${target} already exists`)
+      continue
+    }
+
+    renameSync(dir, target)
+    dirs[index] = target
+  }
+  migratedDirs.add(accountsDir)
+  return dirs
+}
 
 /**
  * Ensure accounts directory exists
@@ -24,6 +83,7 @@ export function ensureAccountsDir(): void {
  * Ensure specific account directory exists
  */
 export function ensureAccountDir(email: string): void {
+  migrateAccountDirs()
   ensureAccountsDir()
   const dir = getAccountDir(email)
   if (!existsSync(dir)) {
@@ -36,6 +96,7 @@ export function ensureAccountDir(email: string): void {
  * Check if an account exists
  */
 export function accountExists(email: string): boolean {
+  migrateAccountDirs()
   const dir = getAccountDir(email)
   return existsSync(dir) && existsSync(join(dir, 'tokens.json'))
 }
@@ -44,31 +105,10 @@ export function accountExists(email: string): boolean {
  * List all account directories (by email)
  */
 export function listAccountEmails(): string[] {
-  const accountsDir = getAccountsDir()
-  
-  if (!existsSync(accountsDir)) {
-    return []
-  }
-  
-  try {
-    const entries = readdirSync(accountsDir, { withFileTypes: true })
-    const emails: string[] = []
-    
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        // Check if it has a tokens.json file
-        const tokensPath = join(accountsDir, entry.name, 'tokens.json')
-        if (existsSync(tokensPath)) {
-          emails.push(entry.name)
-        }
-      }
-    }
-    
-    return emails
-  } catch (err) {
-    debug('accounts-storage', 'Failed to list accounts', err)
-    return []
-  }
+  const dirs = migrateAccountDirs() ?? readAccountDirs(getAccountsDir())
+  return dirs
+    .filter(dir => statSync(join(dir, 'tokens.json'), { throwIfNoEntry: false })?.isFile())
+    .map(dir => decodeURIComponent(basename(dir)))
 }
 
 // ============================================================
@@ -90,6 +130,7 @@ export function saveAccountTokens(email: string, tokens: StoredTokens): void {
  * Load tokens for an account
  */
 export function loadAccountTokens(email: string): StoredTokens | null {
+  migrateAccountDirs()
   const path = join(getAccountDir(email), 'tokens.json')
   
   if (!existsSync(path)) {
@@ -125,6 +166,7 @@ export function saveAccountMetadata(email: string, metadata: AccountMetadata): v
  * Load metadata for an account
  */
 export function loadAccountMetadata(email: string): AccountMetadata | null {
+  migrateAccountDirs()
   const path = join(getAccountDir(email), 'metadata.json')
   
   if (!existsSync(path)) {
@@ -170,6 +212,7 @@ export function saveAccountCache(email: string, cache: CachedQuota): void {
  * Load cached quota for an account
  */
 export function loadAccountCache(email: string): CachedQuota | null {
+  migrateAccountDirs()
   const path = join(getAccountDir(email), 'cache.json')
   
   if (!existsSync(path)) {
@@ -189,6 +232,7 @@ export function loadAccountCache(email: string): CachedQuota | null {
  * Delete cache for an account
  */
 export function deleteAccountCache(email: string): void {
+  migrateAccountDirs()
   const path = join(getAccountDir(email), 'cache.json')
   
   if (existsSync(path)) {
@@ -209,6 +253,7 @@ export function deleteAccountCache(email: string): void {
  * Delete an account and all its data
  */
 export function deleteAccount(email: string): boolean {
+  migrateAccountDirs()
   const dir = getAccountDir(email)
   
   if (!existsSync(dir)) {

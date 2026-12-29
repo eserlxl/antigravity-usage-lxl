@@ -3,7 +3,10 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { AccountManager, getAccountManager } from '../../src/accounts/manager.js'
+import { getAccountsDir } from '../../src/core/env.js'
 import type { StoredTokens } from '../../src/quota/types.js'
 
 const createTestTokens = (email: string): StoredTokens => ({
@@ -27,6 +30,42 @@ describe('accounts/manager', () => {
   })
 
   describe('addAccount', () => {
+    const plus = 'name+team@example.com'
+    const underscore = 'name_team@example.com'
+
+    it.each([
+      [plus, underscore],
+      [underscore, plus]
+    ])('should keep both accounts when adding %s first', (first, second) => {
+      const manager = getAccountManager()
+      manager.addAccount(createTestTokens(first), first)
+      manager.addAccount(createTestTokens(second), second)
+
+      expect(manager.getAccountEmails().sort()).toEqual([plus, underscore])
+      for (const email of [plus, underscore]) {
+        expect(manager.getAccountInfo(email)).toMatchObject({
+          tokens: { accessToken: `access-${email}` },
+          metadata: { email }
+        })
+      }
+    })
+
+    it('should move a legacy plus account before writing the underscore account', () => {
+      const dir = join(getAccountsDir(), underscore)
+      mkdirSync(dir, { recursive: true })
+      const original = createTestTokens(plus)
+      writeFileSync(join(dir, 'tokens.json'), JSON.stringify(original))
+      writeFileSync(join(dir, 'metadata.json'), JSON.stringify({ email: plus }))
+
+      const manager = getAccountManager()
+      const added = createTestTokens(underscore)
+      manager.addAccount(added, underscore)
+
+      expect(manager.getTokens(plus)).toEqual(original)
+      expect(manager.getTokens(underscore)).toEqual(added)
+      expect(manager.getAccountEmails().sort()).toEqual([plus, underscore])
+    })
+
     it('should add a new account', () => {
       const manager = getAccountManager()
       const tokens = createTestTokens('test@example.com')

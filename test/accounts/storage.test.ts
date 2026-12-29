@@ -2,9 +2,10 @@
  * Tests for account storage operations
  */
 
-import { describe, it, expect } from 'vitest'
-import { existsSync } from 'node:fs'
-import { getAccountsDir, getAccountDir } from '../../src/core/env.js'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { getAccountsDir, getAccountDir, getConfigDir } from '../../src/core/env.js'
 import {
   ensureAccountsDir,
   ensureAccountDir,
@@ -14,6 +15,7 @@ import {
   loadAccountTokens,
   saveAccountMetadata,
   loadAccountMetadata,
+  loadAccountCache,
   deleteAccount
 } from '../../src/accounts/storage.js'
 import type { StoredTokens } from '../../src/quota/types.js'
@@ -56,6 +58,28 @@ describe('accounts/storage', () => {
       expect(listAccountEmails()).toEqual([])
     })
 
+    it('should report a failure to read the accounts folder', () => {
+      mkdirSync(dirname(getConfigDir()), { recursive: true })
+      writeFileSync(getConfigDir(), 'not a directory')
+      expect(listAccountEmails).toThrow(expect.objectContaining({ code: 'ENOTDIR' }))
+    })
+
+    it.runIf(process.platform === 'linux')('should report errors checking the tokens file', () => {
+      const email = 'test@example.com'
+      ensureAccountDir(email)
+      symlinkSync('tokens.json', join(getAccountDir(email), 'tokens.json'))
+      expect(listAccountEmails).toThrow(expect.objectContaining({ code: 'ELOOP' }))
+    })
+
+    it('should decode directory names even without a stored email', () => {
+      const dir = join(getAccountsDir(), 'name%2B%252B@example.com')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'tokens.json'), '{}')
+
+      expect(listAccountEmails()).toEqual(['name+%2B@example.com'])
+      expect(existsSync(dir)).toBe(true)
+    })
+
     it('should return list of account emails', () => {
       const tokens: StoredTokens = {
         accessToken: 'test-access',
@@ -70,6 +94,60 @@ describe('accounts/storage', () => {
       expect(emails).toContain('user1@example.com')
       expect(emails).toContain('user2@example.com')
       expect(emails.length).toBe(2)
+    })
+  })
+
+  describe('legacy account directories', () => {
+    const email = 'name+team@example.com'
+    const oldName = 'name_team@example.com'
+    let dir: string
+
+    beforeEach(() => {
+      dir = join(getAccountsDir(), oldName)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'tokens.json'), JSON.stringify({ email, accessToken: 'original' }))
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should find an account by its token email on the first read', () => {
+      expect(loadAccountTokens(email)?.accessToken).toBe('original')
+      expect(existsSync(dir)).toBe(false)
+    })
+
+    it('should use the metadata email before listing accounts', () => {
+      writeFileSync(join(dir, 'metadata.json'), JSON.stringify({ email }))
+      writeFileSync(join(dir, 'tokens.json'), '{}')
+
+      expect(listAccountEmails()).toEqual([email])
+      expect(loadAccountMetadata(email)?.email).toBe(email)
+    })
+
+    it('should move the whole directory before reading the cache', () => {
+      const cache = { cachedAt: '2026-01-15T10:00:00Z', ttl: 300, data: null }
+      writeFileSync(join(dir, 'cache.json'), JSON.stringify(cache))
+      expect(loadAccountCache(email)).toEqual(cache)
+      expect(existsSync(dir)).toBe(false)
+    })
+
+    it('should not delete the plus account by its old directory name', () => {
+      expect(deleteAccount(oldName)).toBe(false)
+      expect(accountExists(email)).toBe(true)
+    })
+
+    it('should leave both directories alone and warn once when the destination is taken', () => {
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const target = join(getAccountsDir(), 'name%2Bteam@example.com')
+      mkdirSync(target)
+      writeFileSync(join(target, 'tokens.json'), JSON.stringify({ email, accessToken: 'existing' }))
+
+      expect(accountExists(oldName)).toBe(true)
+      expect(warning).toHaveBeenCalledOnce()
+      expect(loadAccountTokens(email)?.accessToken).toBe('existing')
+      expect(loadAccountTokens(oldName)?.accessToken).toBe('original')
+      expect(warning).toHaveBeenCalledOnce()
     })
   })
 
