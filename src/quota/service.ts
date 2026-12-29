@@ -8,7 +8,7 @@ import { CloudCodeClient } from '../google/cloudcode.js'
 import { parseQuotaGroups, parseQuotaSnapshot } from '../google/parser.js'
 import { extractProjectId } from '../google/oauth.js'
 import { 
-  detectAntigravityProcess, 
+  detectAntigravityProcesses,
   discoverPorts, 
   probeForConnectAPI, 
   ConnectClient, 
@@ -132,51 +132,39 @@ async function fetchQuotaGoogle(tokenManager = getTokenManager()): Promise<Quota
  */
 async function fetchQuotaLocal(): Promise<QuotaSnapshot> {
   debug('service', 'Fetching quota from local Antigravity server')
-  
-  // Step 1: Detect Antigravity process
-  const processInfo = await detectAntigravityProcess()
-  if (!processInfo) {
+
+  const candidates = await detectAntigravityProcesses()
+  if (candidates.length === 0) {
     throw new AntigravityNotRunningError()
   }
-  
-  debug('service', `Found Antigravity process: PID ${processInfo.pid}`)
-  
-  // Step 2: Discover all listening ports (to find the connect port, not extension_server_port)
-  let ports = await discoverPorts(processInfo.pid)
 
-  if (ports.length === 0 && processInfo.extensionServerPort) {
-    debug('service', `Falling back to extension_server_port: ${processInfo.extensionServerPort}`)
-    ports = [processInfo.extensionServerPort]
+  let foundPorts = false
+  let statusError: unknown
+  for (const { pid, csrfToken, advertisedPorts } of candidates) {
+    const ports = new Set([...await discoverPorts(pid), ...advertisedPorts])
+    while (ports.size > 0) {
+      foundPorts = true
+      const endpoint = await probeForConnectAPI([...ports], csrfToken)
+      if (!endpoint) break
+
+      try {
+        const client = new ConnectClient(endpoint.baseUrl, csrfToken)
+        const snapshot = parseLocalQuotaSnapshot(await client.getUserStatus())
+        try {
+          snapshot.quotaGroups = parseQuotaGroups(await client.retrieveUserQuotaSummary())
+        } catch (err) {
+          debug('service', 'Quota group summary unavailable', err)
+        }
+        return requireQuota(snapshot)
+      } catch (err) {
+        debug('service', `Unusable status from ${endpoint.baseUrl}`, err)
+        statusError ??= err
+        ports.delete(endpoint.port)
+      }
+    }
   }
 
-  if (ports.length === 0) {
-    throw new PortDetectionError()
-  }
-  
-  debug('service', `Discovered ${ports.length} listening ports: ${ports.join(', ')}`)
-  
-  // Step 3: Probe ports to find Connect API (pass CSRF token for authentication)
-  const probeResult = await probeForConnectAPI(ports, processInfo.csrfToken)
-  if (!probeResult) {
-    throw new LocalConnectionError('Could not find Antigravity Connect API on any port')
-  }
-  
-  debug('service', `Found Connect API at ${probeResult.baseUrl}`)
-  
-  // Step 4: Connect to API and get user status
-  const client = new ConnectClient(probeResult.baseUrl, processInfo.csrfToken)
-  const userStatus = await client.getUserStatus()
-  
-  debug('service', 'User status received from local server')
-  
-  // Step 5: Parse into QuotaSnapshot
-  const snapshot = parseLocalQuotaSnapshot(userStatus)
-
-  try {
-    snapshot.quotaGroups = parseQuotaGroups(await client.retrieveUserQuotaSummary())
-  } catch (err) {
-    debug('service', 'Quota group summary unavailable', err)
-  }
-
-  return requireQuota(snapshot)
+  if (statusError) throw statusError
+  if (!foundPorts) throw new PortDetectionError()
+  throw new LocalConnectionError('Could not find Antigravity Connect API on any port')
 }

@@ -10,57 +10,55 @@ import { homedir } from 'os'
 import { debug } from '../core/logger.js'
 
 const execAsync = promisify(exec)
+const SERVER_EXECUTABLE = /(^|\/)(antigravity|agy|language[-_]server)[^/]*$/i
 
 export interface AntigravityProcessInfo {
   pid: number
   csrfToken?: string
-  extensionServerPort?: number
+  advertisedPorts: number[]
   commandLine: string
 }
 
-/**
- * Detects running Antigravity language server processes
- * Checks local daemon discovery files first (~/.gemini/antigravity/daemon/hub_*.json),
- * then falls back to process table scanning.
- */
-export async function detectAntigravityProcess(): Promise<AntigravityProcessInfo | null> {
-  const daemonProcess = await detectFromDaemonFiles()
-  if (daemonProcess) {
-    debug('process-detector', `Found Antigravity process from daemon files: PID ${daemonProcess.pid}`)
-    return daemonProcess
+export async function detectAntigravityProcesses(): Promise<AntigravityProcessInfo[]> {
+  const daemons = await detectFromDaemonFiles()
+  if (process.platform === 'win32') {
+    const candidate = daemons[0] ?? await detectOnWindows()
+    return candidate ? [candidate] : []
   }
 
-  const platform = process.platform
-  
-  debug('process-detector', `Detecting Antigravity process on platform: ${platform}`)
-  
-  if (platform === 'win32') {
-    return detectOnWindows()
-  } else {
-    // macOS and Linux use similar commands
-    return detectOnUnix()
+  const candidates = new Map<number, AntigravityProcessInfo>()
+  for (const candidate of [...daemons, ...await detectOnUnix()]) {
+    const existing = candidates.get(candidate.pid)
+    if (existing) {
+      existing.csrfToken ||= candidate.csrfToken
+      existing.advertisedPorts = [...new Set([...existing.advertisedPorts, ...candidate.advertisedPorts])]
+    } else {
+      candidates.set(candidate.pid, candidate)
+    }
   }
+  return [...candidates.values()]
 }
 
 /**
  * Read daemon discovery metadata from ~/.gemini/antigravity/daemon/hub_*.json
  */
-async function detectFromDaemonFiles(): Promise<AntigravityProcessInfo | null> {
+async function detectFromDaemonFiles(): Promise<AntigravityProcessInfo[]> {
   // Allow disabling daemon file detection via env var for testing or legacy mode
   if (process.env.ANTIGRAVITY_DISABLE_DAEMON_DISCOVERY === 'true') {
-    return null
+    return []
   }
 
+  const candidates: AntigravityProcessInfo[] = []
   try {
     const customDaemonDir = process.env.ANTIGRAVITY_DAEMON_DIR
     const daemonDir = customDaemonDir || join(homedir(), '.gemini', 'antigravity', 'daemon')
     if (!existsSync(daemonDir)) {
-      return null
+      return []
     }
 
     const files = readdirSync(daemonDir).filter(f => f.startsWith('hub_') && f.endsWith('.json'))
     if (files.length === 0) {
-      return null
+      return []
     }
 
     // Sort files by mtime descending (newest first)
@@ -84,30 +82,28 @@ async function detectFromDaemonFiles(): Promise<AntigravityProcessInfo | null> {
         const content = readFileSync(fullPath, 'utf-8')
         const data = JSON.parse(content)
 
-        if (data.pid && typeof data.pid === 'number') {
-          // If activePids is available, verify PID belongs to agy.exe
-          if (activePids && !activePids.has(data.pid)) {
-            continue
-          }
-
-          let isAlive = false
-          try {
-            process.kill(data.pid, 0)
-            isAlive = true
-          } catch {
-            isAlive = false
-          }
-
-          if (isAlive) {
-            const port = data.httpPort || data.httpsPort
-            return {
-              pid: data.pid,
-              csrfToken: data.csrfToken,
-              extensionServerPort: port,
-              commandLine: `agy.exe --daemon-file=${file} --hub-port=${port}`
-            }
-          }
+        if (!data.pid || typeof data.pid !== 'number' || (activePids && !activePids.has(data.pid))) {
+          continue
         }
+
+        // A recycled PID can match pgrep through an argument of an unrelated process.
+        const args = readLinuxArgs(data.pid)
+        if (args && !SERVER_EXECUTABLE.test(args[0])) continue
+
+        try {
+          process.kill(data.pid, 0)
+        } catch {
+          continue
+        }
+
+        const advertisedPorts = parsePorts(data.httpPort, data.httpsPort)
+        candidates.push({
+          pid: data.pid,
+          csrfToken: data.csrfToken,
+          advertisedPorts,
+          commandLine: `agy.exe --daemon-file=${file} --hub-port=${advertisedPorts[0]}`
+        })
+        if (process.platform === 'win32') break
       } catch (err) {
         debug('process-detector', `Failed to parse daemon file ${file}`, err)
       }
@@ -116,7 +112,7 @@ async function detectFromDaemonFiles(): Promise<AntigravityProcessInfo | null> {
     debug('process-detector', 'Error detecting from daemon files', err)
   }
 
-  return null
+  return candidates
 }
 
 /**
@@ -139,7 +135,7 @@ async function getActiveAgyPids(): Promise<Set<number> | null> {
       }
       return pids.size > 0 ? pids : null
     } else {
-      const { stdout } = await execAsync('pgrep -f "agy|antigravity"')
+      const { stdout } = await execAsync('pgrep -fi "agy|antigravity|language[-_]server"')
       const pids = new Set<number>()
       for (const line of stdout.split('\n')) {
         const pid = parseInt(line.trim(), 10)
@@ -157,50 +153,36 @@ async function getActiveAgyPids(): Promise<Set<number> | null> {
 /**
  * Detect Antigravity process on Unix-like systems (macOS, Linux)
  */
-async function detectOnUnix(): Promise<AntigravityProcessInfo | null> {
+async function detectOnUnix(): Promise<AntigravityProcessInfo[]> {
+  const candidates: AntigravityProcessInfo[] = []
   try {
-    // Use ps to list all processes with full command line
-    // Look for processes containing 'antigravity' in their command
-    const { stdout } = await execAsync('ps aux')
-    
-    const lines = stdout.split('\n')
-    
-    for (const line of lines) {
-      const lower = line.toLowerCase()
-      if (!lower.includes('antigravity')) {
+    // Long command lines of other programs can exceed the default limit of 1 MiB.
+    const { stdout } = await execAsync('ps aux', { maxBuffer: 64 * 1024 * 1024 })
+
+    for (const line of stdout.split('\n')) {
+      if (!/antigravity|agy|language[-_]server/i.test(line) || line.toLowerCase().includes('server installation script')) {
         continue
       }
-
-      // Ignore remote server install scripts that contain broad "server" terms
-      // but are not the language server process.
-      if (lower.includes('server installation script')) {
-        continue
-      }
-
-      const hasServerSignal =
-        line.includes('language-server') ||
-        line.includes('lsp') ||
-        line.includes('--csrf_token') ||
-        line.includes('--extension_server_port') ||
-        line.includes('exa.language_server_pb')
-
-      if (!hasServerSignal) {
-        continue
-      }
-
-      debug('process-detector', `Found potential Antigravity process: ${line}`)
 
       const processInfo = parseUnixProcessLine(line)
       if (processInfo) {
-        return processInfo
+        candidates.push(processInfo)
       }
     }
-    
-    debug('process-detector', 'No Antigravity process found')
-    return null
   } catch (err) {
     debug('process-detector', 'Error detecting process on Unix', err)
-    return null
+  }
+  return candidates
+}
+
+function readLinuxArgs(pid: number): string[] | undefined {
+  if (process.platform !== 'linux') return undefined
+  try {
+    const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf-8')
+    return cmdline ? cmdline.split('\0') : undefined
+  } catch {
+    // Restricted procfs mounts can leave only the ps command line available.
+    return undefined
   }
 }
 
@@ -220,23 +202,21 @@ function parseUnixProcessLine(line: string): AntigravityProcessInfo | null {
     return null
   }
   
-  // Command is everything from index 10 onwards
-  const commandLine = parts.slice(10).join(' ')
+  const args = readLinuxArgs(pid)
+  const commandLine = args ? args.join(' ').trimEnd() : parts.slice(10).join(' ')
 
   // A shell or an editor can carry the same words in its arguments.
-  const executable = commandLine.split(' -')[0]
-  if (!/(^|\/)(antigravity|agy|language[-_]server)[^/]*$/i.test(executable)) {
+  const executable = args?.[0] ?? commandLine.split(' -')[0]
+  if (!SERVER_EXECUTABLE.test(executable)) return null
+  if (!/language[-_]server|lsp|--csrf_token|--extension_server_port|--hub-port/i.test(commandLine)) {
     return null
   }
-  
-  // Extract arguments from command line
-  const csrfToken = extractArgument(commandLine, '--csrf_token')
-  const extensionServerPort = extractArgument(commandLine, '--extension_server_port')
-  
+
+  const command = args ?? commandLine
   return {
     pid,
-    csrfToken: csrfToken || undefined,
-    extensionServerPort: extensionServerPort ? parseInt(extensionServerPort, 10) : undefined,
+    csrfToken: extractArgument(command, '--csrf_token') || undefined,
+    advertisedPorts: parsePorts(extractArgument(command, '--extension_server_port'), extractArgument(command, '--hub-port')),
     commandLine
   }
 }
@@ -266,7 +246,7 @@ async function detectOnWindows(): Promise<AntigravityProcessInfo | null> {
           candidates.push({
             pid,
             csrfToken: extractArgument(commandLine, '--csrf_token') || undefined,
-            extensionServerPort: parsePortValue(extractArgument(commandLine, '--extension_server_port')),
+            advertisedPorts: parsePorts(extractArgument(commandLine, '--extension_server_port')),
             commandLine
           })
         }
@@ -321,7 +301,7 @@ async function detectOnWindowsPowerShell(): Promise<AntigravityProcessInfo | nul
         candidates.push({
           pid: proc.Id,
           csrfToken: extractArgument(commandLine, '--csrf_token') || undefined,
-          extensionServerPort: parsePortValue(extractArgument(commandLine, '--extension_server_port')) || parsePortValue(extractArgument(commandLine, '--hub-port')),
+          advertisedPorts: parsePorts(extractArgument(commandLine, '--extension_server_port') || extractArgument(commandLine, '--hub-port')),
           commandLine
         })
       }
@@ -340,12 +320,8 @@ async function detectOnWindowsPowerShell(): Promise<AntigravityProcessInfo | nul
   }
 }
 
-function parsePortValue(rawPort: string | null): number | undefined {
-  if (!rawPort) {
-    return undefined
-  }
-  const parsed = parseInt(rawPort, 10)
-  return isNaN(parsed) ? undefined : parsed
+function parsePorts(...values: (string | number | null)[]): number[] {
+  return [...new Set(values.map(Number).filter(port => Number.isInteger(port) && port > 0 && port <= 65535))]
 }
 
 function scoreWindowsCandidate(candidate: AntigravityProcessInfo): number {
@@ -354,7 +330,7 @@ function scoreWindowsCandidate(candidate: AntigravityProcessInfo): number {
   let score = 0
   if (lower.includes('antigravity')) score += 1
   if (lower.includes('lsp')) score += 5
-  if (candidate.extensionServerPort) score += 10
+  if (candidate.advertisedPorts.length) score += 10
   if (candidate.csrfToken) score += 20
   if (
     lower.includes('language_server') ||
@@ -395,7 +371,16 @@ function selectBestWindowsCandidate(candidates: AntigravityProcessInfo[]): Antig
  * Extract argument value from command line
  * Supports formats: --arg=value and --arg value
  */
-function extractArgument(commandLine: string, argName: string): string | null {
+function extractArgument(commandLine: string | string[], argName: string): string | null {
+  if (Array.isArray(commandLine)) {
+    for (let i = 1; i < commandLine.length; i++) {
+      const arg = commandLine[i]
+      if (arg === argName) return commandLine[i + 1] ?? null
+      if (arg.startsWith(`${argName}=`)) return arg.slice(argName.length + 1)
+    }
+    return null
+  }
+
   // Try --arg=value format
   const eqRegex = new RegExp(`${argName}=([^\\s"']+|"[^"]*"|'[^']*')`, 'i')
   const eqMatch = commandLine.match(eqRegex)

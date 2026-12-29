@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { probeForConnectAPI } from '../../src/local/port-prober.js'
 import * as https from 'https'
 import * as http from 'http'
@@ -11,6 +11,8 @@ type MockPlan = {
   statusCode?: number
   error?: Error
   body?: string
+  delay?: number
+  interrupted?: 'error' | 'aborted' | 'close'
 }
 
 function applyModulePlan(module: { request: any }, plansByPort: Record<number, MockPlan>) {
@@ -18,12 +20,10 @@ function applyModulePlan(module: { request: any }, plansByPort: Record<number, M
     const req = new EventEmitter() as any
     req.end = vi.fn()
     req.write = vi.fn()
-    req.destroy = vi.fn()
-
     const port = Number(options.port)
     const plan = plansByPort[port] || { error: new Error('Connection refused') }
 
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (plan.error) {
         req.emit('error', plan.error)
         return
@@ -36,8 +36,14 @@ function applyModulePlan(module: { request: any }, plansByPort: Record<number, M
       if (plan.body) {
         res.emit('data', Buffer.from(plan.body))
       }
-      res.emit('end')
-    }, 0)
+      if (plan.interrupted) res.emit(plan.interrupted, new Error('Connection closed'))
+      else res.emit('end')
+    }, plan.delay ?? 0)
+
+    req.destroy = vi.fn(() => {
+      clearTimeout(timer)
+      req.emit('error', new Error('Request destroyed'))
+    })
 
     return req
   })
@@ -46,6 +52,10 @@ function applyModulePlan(module: { request: any }, plansByPort: Record<number, M
 describe('port-prober', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('accepts HTTPS Connect endpoint on 200', async () => {
@@ -94,7 +104,7 @@ describe('port-prober', () => {
     applyModulePlan(https as any, { 42004: { error: new Error('SSL error') } })
     applyModulePlan(http as any, {
       42004: {
-        statusCode: 400,
+        statusCode: 200,
         body: 'Client sent an HTTP request to an HTTPS server.'
       }
     })
@@ -103,12 +113,51 @@ describe('port-prober', () => {
     expect(result).toBeNull()
   })
 
-  it('rejects non-connect status codes', async () => {
+  it('rejects a 404 without trying any RPC other than GetUserStatus', async () => {
     applyModulePlan(https as any, { 42005: { statusCode: 404 } })
     applyModulePlan(http as any, { 42005: { statusCode: 404 } })
 
     const result = await probeForConnectAPI([42005])
     expect(result).toBeNull()
+    for (const { request } of [https, http]) {
+      expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        path: '/exa.language_server_pb.LanguageServerService/GetUserStatus'
+      }), expect.any(Function))
+    }
+  })
+
+  it.each(['error', 'aborted', 'close'] as const)('settles interrupted HTTPS and HTTP responses on %s', async interrupted => {
+    vi.useFakeTimers()
+    const plan = { 42006: { statusCode: 200, body: '{', interrupted } }
+    applyModulePlan(https, plan)
+    applyModulePlan(http, plan)
+
+    const finished = vi.fn()
+    void probeForConnectAPI([42006], undefined, 50).then(finished)
+    await vi.advanceTimersByTimeAsync(49)
+
+    expect(http.request).toHaveBeenCalledOnce()
+    expect(finished).toHaveBeenCalledExactlyOnceWith(null)
+  })
+
+  it('returns the first 200 and closes slower HTTPS and HTTP probes without restarting them', async () => {
+    vi.useFakeTimers()
+    applyModulePlan(https, {
+      3001: { statusCode: 200, delay: 400 },
+      3002: { error: new Error('SSL error') },
+      3003: { statusCode: 401 },
+      3004: { statusCode: 200, delay: 10 }
+    })
+    applyModulePlan(http, { 3002: { statusCode: 200, delay: 300 } })
+
+    const finished = vi.fn()
+    void probeForConnectAPI([3001, 3002, 3003, 3004], 'token').then(finished)
+    await vi.advanceTimersByTimeAsync(10)
+
+    expect(finished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ port: 3004, statusCode: 200 }))
+    expect(vi.mocked(https.request).mock.results[0].value.destroy).toHaveBeenCalledOnce()
+    expect(vi.mocked(http.request).mock.results[0].value.destroy).toHaveBeenCalledOnce()
+    expect(http.request).toHaveBeenCalledOnce()
   })
 
   it('tries multiple ports and returns first valid Connect endpoint', async () => {

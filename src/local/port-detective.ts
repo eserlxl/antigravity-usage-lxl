@@ -98,14 +98,16 @@ async function discoverPortsOnLinux(pid: number): Promise<number[]> {
  */
 async function discoverPortsOnLinuxNetstat(pid: number): Promise<number[]> {
   try {
-    const { stdout } = await execAsync(`netstat -tlnp 2>/dev/null | grep "${pid}/"`)
+    const { stdout } = await execAsync('netstat -tlnp 2>/dev/null')
     
     const ports: number[] = []
     const lines = stdout.split('\n')
     
     for (const line of lines) {
       // Format: Proto Recv-Q Send-Q Local Address Foreign Address State PID/Program
-      const match = line.match(/:(\d+)\s/)
+      const parts = line.trim().split(/\s+/)
+      if (!parts[6]?.startsWith(`${pid}/`)) continue
+      const match = parts[3].match(/:(\d+)$/)
       if (match) {
         const port = parseInt(match[1], 10)
         if (!isNaN(port) && !ports.includes(port)) {

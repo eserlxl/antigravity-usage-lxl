@@ -6,10 +6,7 @@ import https from 'https'
 import http from 'http'
 import { debug } from '../core/logger.js'
 
-const CONNECT_RPC_PATHS = [
-  '/exa.language_server_pb.LanguageServerService/GetUserStatus',
-  '/exa.language_server_pb.LanguageServerService/GetUnleashData'
-]
+const CONNECT_RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus'
 const VALID_CONNECT_STATUSES = new Set([200, 401])
 
 export interface ProbeResult {
@@ -29,55 +26,53 @@ export interface ProbeResult {
  */
 export async function probeForConnectAPI(ports: number[], csrfToken?: string, timeout = 500): Promise<ProbeResult | null> {
   debug('port-prober', `Probing ${ports.length} ports: ${ports.join(', ')}`)
-  
-  // Probe all ports concurrently
-  const probePromises = ports.map(port => probePort(port, csrfToken, timeout))
-  const results = await Promise.allSettled(probePromises)
-  
-  const found = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : [])
-  // One server can listen on several ports and refuse our token on some of them.
-  const best = found.find(result => result.statusCode === 200) ?? found[0]
-  if (best) {
-    debug('port-prober', `Found working endpoint: ${best.baseUrl}`)
-    return best
-  }
-  
-  debug('port-prober', 'No working Connect API endpoint found')
-  return null
+  if (ports.length === 0) return null
+
+  const pending = new Set<http.ClientRequest>()
+  return new Promise(resolve => {
+    let remaining = ports.length
+    let fallback: ProbeResult | null = null
+    let found = false
+
+    function finish(result: ProbeResult | null) {
+      if (found) return
+      if (result?.statusCode === 200) {
+        found = true
+        resolve(result)
+        for (const request of pending) request.destroy()
+        return
+      }
+
+      // Another port may accept the same token even if this one returned 401.
+      fallback ??= result
+      if (--remaining === 0) resolve(fallback)
+    }
+
+    for (const port of ports) {
+      probePort(port, 'https', timeout, pending, csrfToken)
+        .then(result => {
+          if (result || found) return result
+          return probePort(port, 'http', timeout, pending, csrfToken)
+        })
+        .then(finish, () => finish(null))
+    }
+  })
 }
 
-/**
- * Probe a single port for Connect API
- * Tries HTTPS first, then HTTP
- */
-async function probePort(port: number, csrfToken?: string, timeout = 500): Promise<ProbeResult | null> {
-  for (const path of CONNECT_RPC_PATHS) {
-    // Try HTTPS first (language server typically uses self-signed certs)
-    const httpsResult = await probeHttps(port, path, timeout, csrfToken)
-    if (httpsResult) {
-      return httpsResult
-    }
-    
-    // Fallback to HTTP
-    const httpResult = await probeHttp(port, path, timeout, csrfToken)
-    if (httpResult) {
-      return httpResult
-    }
-  }
-  
-  return null
-}
-
-/**
- * Probe a port with HTTPS (allowing self-signed certificates)
- * Uses Connect RPC endpoints to verify it's the correct port
- */
-function probeHttps(port: number, path: string, timeout: number, csrfToken?: string): Promise<ProbeResult | null> {
-  return new Promise((resolve) => {
+function probePort(
+  port: number,
+  protocol: ProbeResult['protocol'],
+  timeout: number,
+  pending: Set<http.ClientRequest>,
+  csrfToken?: string
+): Promise<ProbeResult | null> {
+  const transport = protocol === 'https' ? https : http
+  let req: http.ClientRequest
+  return new Promise<ProbeResult | null>(resolve => {
     const options: https.RequestOptions = {
       hostname: '127.0.0.1',
       port,
-      path,
+      path: CONNECT_RPC_PATH,
       method: 'POST',
       timeout,
       rejectUnauthorized: false, // Allow self-signed certificates
@@ -87,104 +82,42 @@ function probeHttps(port: number, path: string, timeout: number, csrfToken?: str
         ...(csrfToken ? { 'X-Codeium-Csrf-Token': csrfToken } : {})
       }
     }
-    
-    const req = https.request(options, (res) => {
-      if (res.statusCode && VALID_CONNECT_STATUSES.has(res.statusCode)) {
-        debug('port-prober', `HTTPS Connect RPC probe on port ${port} (${path}): status ${res.statusCode} - valid connect port`)
-        resolve({
-          baseUrl: `https://127.0.0.1:${port}`,
-          protocol: 'https',
-          port,
-          statusCode: res.statusCode
-        })
-      } else {
-        debug('port-prober', `HTTPS probe on port ${port} (${path}): status ${res.statusCode} - not connect port`)
-        resolve(null)
-      }
-      
-      // Consume response data to free up memory
-      res.resume()
-    })
-    
-    req.on('error', (err) => {
-      debug('port-prober', `HTTPS probe on port ${port} failed: ${err.message}`)
-      resolve(null)
-    })
-    
-    req.on('timeout', () => {
-      debug('port-prober', `HTTPS probe on port ${port} timed out`)
-      req.destroy()
-      resolve(null)
-    })
-    
-    // Send the Connect RPC request body
-    req.write(JSON.stringify({ wrapper_data: {} }))
-    req.end()
-  })
-}
 
-/**
- * Probe a port with HTTP
- */
-function probeHttp(port: number, path: string, timeout: number, csrfToken?: string): Promise<ProbeResult | null> {
-  return new Promise((resolve) => {
-    const options: http.RequestOptions = {
-      hostname: '127.0.0.1',
-      port,
-      path,
-      method: 'POST',
-      timeout,
-      headers: {
-        'Content-Type': 'application/json',
-        'Connect-Protocol-Version': '1',
-        ...(csrfToken ? { 'X-Codeium-Csrf-Token': csrfToken } : {})
-      }
-    }
-    
-    const req = http.request(options, (res) => {
+    req = transport.request(options, res => {
       let data = ''
-      res.on('data', (chunk) => {
-        data += chunk.toString()
+      res.on('error', () => resolve(null))
+      res.on('aborted', () => resolve(null))
+      res.on('close', () => resolve(null))
+      res.on('data', chunk => {
+        if (protocol === 'http') data += chunk.toString()
       })
-
       res.on('end', () => {
-        if (
-          data.toLowerCase().includes('client sent an http request to an https server')
-        ) {
-          debug('port-prober', `HTTP probe on port ${port}: protocol mismatch response, rejecting`)
+        const mismatch = data.toLowerCase().includes('client sent an http request to an https server')
+        if (mismatch || !res.statusCode || !VALID_CONNECT_STATUSES.has(res.statusCode)) {
           resolve(null)
           return
         }
 
-        if (res.statusCode && VALID_CONNECT_STATUSES.has(res.statusCode)) {
-          debug('port-prober', `HTTP Connect RPC probe on port ${port} (${path}): status ${res.statusCode} - valid connect port`)
-          resolve({
-            baseUrl: `http://127.0.0.1:${port}`,
-            protocol: 'http',
-            port,
-            statusCode: res.statusCode
-          })
-          return
-        }
-
-        debug('port-prober', `HTTP probe on port ${port} (${path}): status ${res.statusCode} - not connect port`)
-        resolve(null)
+        resolve({
+          baseUrl: `${protocol}://127.0.0.1:${port}`,
+          protocol,
+          port,
+          statusCode: res.statusCode
+        })
       })
     })
-    
-    req.on('error', (err) => {
-      debug('port-prober', `HTTP probe on port ${port} failed: ${err.message}`)
+
+    pending.add(req)
+    req.on('error', err => {
+      debug('port-prober', `${protocol} probe on port ${port} failed: ${err.message}`)
       resolve(null)
     })
-    
     req.on('timeout', () => {
-      debug('port-prober', `HTTP probe on port ${port} timed out`)
       req.destroy()
       resolve(null)
     })
 
-    // Send the Connect RPC request body
     req.write(JSON.stringify({ wrapper_data: {} }))
     req.end()
-  })
+  }).finally(() => pending.delete(req))
 }

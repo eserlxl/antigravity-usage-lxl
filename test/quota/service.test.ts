@@ -16,7 +16,7 @@ vi.mock('http', () => ({ default: { request } }))
 vi.mock('https', () => ({ default: { request } }))
 vi.mock(import('../../src/local/index.js'), async importOriginal => ({
   ...await importOriginal(),
-  detectAntigravityProcess: vi.fn(),
+  detectAntigravityProcesses: vi.fn(),
   discoverPorts: vi.fn(),
   probeForConnectAPI: vi.fn()
 }))
@@ -69,17 +69,19 @@ describe('quota service', () => {
     google.fetchAvailableModels.mockResolvedValue(fixture.fetchAvailableModels)
     google.retrieveUserQuotaSummary.mockResolvedValue({ groups: [] })
 
-    vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue({
+    vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([{
       pid: 123,
+      advertisedPorts: [],
       commandLine: '',
       csrfToken: 'test-csrf'
-    })
+    }])
     vi.mocked(localModule.discoverPorts).mockResolvedValue([1234])
-    vi.mocked(localModule.probeForConnectAPI).mockResolvedValue({
-      baseUrl: 'http://localhost:1234',
+    vi.mocked(localModule.probeForConnectAPI).mockImplementation(async ([port]) => ({
+      baseUrl: `http://localhost:${port}`,
       protocol: 'http',
-      port: 1234
-    })
+      port,
+      statusCode: 200
+    }))
     mockResponse({
       userStatus: {
         email: 'local@example.com',
@@ -95,7 +97,7 @@ describe('quota service', () => {
       const result = await fetchQuota('google')
 
       expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalled()
-      expect(localModule.detectAntigravityProcess).not.toHaveBeenCalled()
+      expect(localModule.detectAntigravityProcesses).not.toHaveBeenCalled()
       expect(fetchQuotaAgy).not.toHaveBeenCalled()
       expect(result.method).toBe('google')
       expect(debug).toHaveBeenCalledWith('service', 'Code assist response received', {})
@@ -149,7 +151,7 @@ describe('quota service', () => {
     })
 
     it.each(['google', 'auto'] as const)('uses the supplied manager for Google in %s mode', async method => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(new Error('agy unavailable'))
       const manager = new tokenManagerModule.TokenManager('other@example.com')
       vi.mocked(manager.getEmail).mockReturnValue('other@example.com')
@@ -163,7 +165,7 @@ describe('quota service', () => {
     })
 
     it('checks the supplied login before falling back to Google', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(new Error('agy unavailable'))
       const manager = new tokenManagerModule.TokenManager('other@example.com')
       vi.mocked(manager.isLoggedIn).mockReturnValue(false)
@@ -226,11 +228,92 @@ describe('quota service', () => {
 
       const result = await fetchQuota() // default is auto
 
-      expect(localModule.detectAntigravityProcess).toHaveBeenCalled()
+      expect(localModule.detectAntigravityProcesses).toHaveBeenCalled()
       expect(fetchQuotaAgy).not.toHaveBeenCalled()
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
       expect(result.method).toBe('local')
       expect(result.quotaGroups).toEqual([])
+    })
+
+    it('tries the next process and its token after missing ports, a refused probe and a failed status', async () => {
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([
+        { pid: 11, commandLine: '', advertisedPorts: [] },
+        { pid: 22, commandLine: '', advertisedPorts: [41001], csrfToken: 'stale' },
+        { pid: 33, commandLine: '', advertisedPorts: [41002], csrfToken: 'expired' },
+        { pid: 44, commandLine: '', advertisedPorts: [41003], csrfToken: 'working' },
+        { pid: 55, commandLine: '', advertisedPorts: [41004] }
+      ])
+      vi.mocked(localModule.discoverPorts).mockResolvedValue([])
+      vi.mocked(localModule.probeForConnectAPI).mockResolvedValueOnce(null)
+      request.mockReset()
+      mockResponse({}, 401)
+      mockResponse({ planStatus: fixture.loadCodeAssist })
+      mockResponse({ response: { groups: [] } })
+
+      await expect(fetchQuota()).resolves.toMatchObject({ method: 'local', promptCredits: { available: 150 } })
+
+      expect(vi.mocked(localModule.discoverPorts).mock.calls).toEqual([[11], [22], [33], [44]])
+      expect(vi.mocked(localModule.probeForConnectAPI).mock.calls).toEqual([
+        [[41001], 'stale'], [[41002], 'expired'], [[41003], 'working']
+      ])
+      expect(request.mock.calls[1][0]).toMatchObject({
+        port: '41003', headers: { 'X-Codeium-Csrf-Token': 'working' }
+      })
+      expect(fetchQuotaAgy).not.toHaveBeenCalled()
+    })
+
+    it('reprobes the remaining discovered and advertised ports after invalid and empty statuses', async () => {
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([
+        { pid: 123, commandLine: '', advertisedPorts: [1234, 5678], csrfToken: 'token' }
+      ])
+      vi.mocked(localModule.discoverPorts).mockResolvedValue([1234, 4321])
+      vi.mocked(localModule.probeForConnectAPI).mockResolvedValueOnce({
+        baseUrl: 'https://localhost:4321', protocol: 'https', port: 4321, statusCode: 200
+      })
+      request.mockReset()
+      mockResponse('<html>Not the IDE</html>')
+      mockResponse({})
+      mockResponse({ response: { groups: [] } })
+      mockResponse({ planStatus: fixture.loadCodeAssist })
+      mockResponse({ response: { groups: [] } })
+
+      await expect(fetchQuota('local')).resolves.toMatchObject({ method: 'local', promptCredits: { available: 150 } })
+
+      expect(vi.mocked(localModule.probeForConnectAPI).mock.calls).toEqual([
+        [[1234, 4321, 5678], 'token'], [[1234, 5678], 'token'], [[5678], 'token']
+      ])
+      expect(request.mock.calls.map(([options]) => options.port)).toEqual(['4321', '1234', '1234', '5678', '5678'])
+    })
+
+    it('keeps the status error when later probes fail or have no ports', async () => {
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([
+        { pid: 11, commandLine: '', advertisedPorts: [41001, 41002] },
+        { pid: 22, commandLine: '', advertisedPorts: [] }
+      ])
+      vi.mocked(localModule.discoverPorts).mockResolvedValue([])
+      vi.mocked(localModule.probeForConnectAPI).mockResolvedValueOnce({
+        baseUrl: 'http://localhost:41001', protocol: 'http', port: 41001, statusCode: 200
+      }).mockResolvedValue(null)
+      request.mockReset()
+      mockResponse({ isAuthenticated: false })
+
+      await expect(fetchQuota('local')).rejects.toThrow(/not authenticated/i)
+      expect(localModule.probeForConnectAPI).toHaveBeenLastCalledWith([41002], undefined)
+      expect(localModule.discoverPorts).toHaveBeenLastCalledWith(22)
+    })
+
+    it.each([
+      [[], 'PortDetectionError'],
+      [[41001], 'LocalConnectionError']
+    ] as const)('reports the furthest failure with ports %j', async (ports, name) => {
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([
+        { pid: 11, commandLine: '', advertisedPorts: [...ports] },
+        { pid: 22, commandLine: '', advertisedPorts: [] }
+      ])
+      vi.mocked(localModule.discoverPorts).mockResolvedValue([])
+      vi.mocked(localModule.probeForConnectAPI).mockResolvedValue(null)
+
+      await expect(fetchQuota('local')).rejects.toMatchObject({ name })
     })
 
     const weekly = {
@@ -278,7 +361,7 @@ describe('quota service', () => {
     })
 
     it('uses agy after local fails even without a Google login', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(tokenManagerModule.getTokenManager().isLoggedIn).mockReturnValue(false)
       fakeAgy(printUsage([gemini, {
         name: 'Claude and GPT models',
@@ -287,7 +370,7 @@ describe('quota service', () => {
 
       const result = await fetchQuota()
 
-      expect(localModule.detectAntigravityProcess).toHaveBeenCalledBefore(vi.mocked(fetchQuotaAgy))
+      expect(localModule.detectAntigravityProcesses).toHaveBeenCalledBefore(vi.mocked(fetchQuotaAgy))
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
       expect(result).toEqual({
         method: 'agy', timestamp: expect.any(String), models: [],
@@ -322,12 +405,12 @@ describe('quota service', () => {
       ['unsupported window', printUsage([{ ...gemini, buckets: [{ ...weekly, window: 'hourly' }] }])],
       ['invalid bucket', printUsage([{ ...gemini, buckets: [{ ...weekly, reset_time: 'invalid' }] }])]
     ])('falls back to Google after agy fails with %s', async (_, script) => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       if (script) fakeAgy(script)
 
       const result = await fetchQuota('auto')
 
-      expect(localModule.detectAntigravityProcess).toHaveBeenCalledBefore(vi.mocked(fetchQuotaAgy))
+      expect(localModule.detectAntigravityProcesses).toHaveBeenCalledBefore(vi.mocked(fetchQuotaAgy))
       expect(cloudCodeModule.CloudCodeClient).toHaveBeenCalledAfter(vi.mocked(fetchQuotaAgy))
       expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.any(Error))
       expect(result.method).toBe('google')
@@ -341,7 +424,7 @@ describe('quota service', () => {
     })
 
     it('uses the error message when agy stderr contains only a newline', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(fetchQuotaAgy).mockRejectedValueOnce(Object.assign(new Error('Command failed'), { stderr: '\n' }))
 
       await fetchQuota()
@@ -350,7 +433,7 @@ describe('quota service', () => {
     })
 
     it('says why it had to use Google', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       fakeAgy("echo 'Error: Please sign in.' >&2\nexit 1")
 
       await fetchQuota()
@@ -361,7 +444,7 @@ describe('quota service', () => {
     })
 
     it('kills a hung agy that ignores SIGTERM and falls back to Google', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       fakeAgy(`trap '' TERM
 echo $$ > "$HOME/agy.pid"
 exec /bin/sleep 3`)
@@ -375,7 +458,7 @@ exec /bin/sleep 3`)
     })
 
     it('suggests all three methods if local and agy fail without a Google login', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue(null)
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(tokenManagerModule.getTokenManager().isLoggedIn).mockReturnValue(false)
 
       await expect(fetchQuota()).rejects.toMatchObject({
@@ -386,16 +469,17 @@ exec /bin/sleep 3`)
     })
 
     it('should fallback to extension_server_port when discoverPorts returns empty', async () => {
-      vi.mocked(localModule.detectAntigravityProcess).mockResolvedValue({
+      vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([{
         pid: 123,
-        extensionServerPort: 60479,
+        advertisedPorts: [60479],
         commandLine: ''
-      })
+      }])
       vi.mocked(localModule.discoverPorts).mockResolvedValue([])
       vi.mocked(localModule.probeForConnectAPI).mockResolvedValue({
         baseUrl: 'https://127.0.0.1:60479',
         protocol: 'https',
-        port: 60479
+        port: 60479,
+        statusCode: 200
       })
       mockResponse({ response: { groups: [] } })
 

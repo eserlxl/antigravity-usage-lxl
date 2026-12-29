@@ -10,7 +10,7 @@ import { getAccountDir, getGlobalConfigPath, getTokensPath } from '../../src/cor
 import type { LoadCodeAssistResponse } from '../../src/google/cloudcode.js'
 import { saveTokens } from '../../src/google/storage.js'
 import { resetTokenManager } from '../../src/google/token-manager.js'
-import { detectAntigravityProcess } from '../../src/local/index.js'
+import { detectAntigravityProcesses } from '../../src/local/index.js'
 import { fetchQuotaAgy } from '../../src/quota/agy.js'
 import * as quotaService from '../../src/quota/service.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
@@ -25,7 +25,7 @@ vi.mock(import('node:fs'), async importOriginal => {
     renameSync: vi.fn(fs.renameSync)
   }
 })
-vi.mock('../../src/local/index.js', () => ({ detectAntigravityProcess: vi.fn(async () => null) }))
+vi.mock('../../src/local/index.js', () => ({ detectAntigravityProcesses: vi.fn(async () => []) }))
 vi.mock('../../src/quota/agy.js')
 
 const expectedModels = [
@@ -272,7 +272,7 @@ describe('quota --json with a saved Google account', () => {
     expect(readFileSync).not.toHaveBeenCalled()
     expect(console.log).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
-    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(detectAntigravityProcesses).not.toHaveBeenCalled()
     expect(fetchQuotaAgy).not.toHaveBeenCalled()
   })
 
@@ -286,7 +286,7 @@ describe('quota --json with a saved Google account', () => {
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Account '${other}' not found`))
     expect(console.log).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
-    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(detectAntigravityProcesses).not.toHaveBeenCalled()
     expect(fetchQuotaAgy).not.toHaveBeenCalled()
   })
 
@@ -371,7 +371,7 @@ describe('quota --json with a saved Google account', () => {
   ] as const)('only uses Google for %j', async options => {
     await quotaCommand({ ...options, json: true })
 
-    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(detectAntigravityProcesses).not.toHaveBeenCalled()
     expect(fetchQuotaAgy).not.toHaveBeenCalled()
     expect(loadAccountCache('quota@example.com')?.data?.method).toBe('google')
   })
@@ -385,7 +385,7 @@ describe('quota --json with a saved Google account', () => {
     expect(exit).toHaveBeenCalledWith(1)
     expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/agy usage --json.*agy unavailable/))
     expect(fetchQuotaAgy).toHaveBeenCalledOnce()
-    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(detectAntigravityProcesses).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
   })
 
