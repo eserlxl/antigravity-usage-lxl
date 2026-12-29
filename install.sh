@@ -2,33 +2,121 @@
 # Install or update antigravity-usage-lxl as a global npm link to a dedicated clone.
 set -euo pipefail
 
-# Wrapped in main so bash has read the whole script before `git pull` rewrites it.
-main() {
-  local repo="${ANTIGRAVITY_USAGE_REPO:-https://github.com/eserlxl/antigravity-usage-lxl.git}"
-  local dir="$HOME/.local/share/antigravity-usage" prefix="$HOME/.local" version want
+# The EXIT trap can run after main's local variables have gone out of scope.
+prefix="$HOME/.local"
+dir="$prefix/share/antigravity-usage"
+old="$dir.old"
+modules="$prefix/lib/node_modules"
+bin="$prefix/bin/antigravity-usage"
+previous=""
+tmp=""
 
-  if [ -d "$dir/.git" ]; then
-    git -C "$dir" pull --ff-only
-  else
-    git clone "$repo" "$dir"
-  fi
-  cd "$dir"
-  npm ci --no-audit --no-fund
-  npm run build
-
-  # Before 0.3.0 the package was named antigravity-usage. Its link owns the
-  # command, so npm would refuse to install the new name over it.
-  if [ "$(readlink -f "$prefix/lib/node_modules/antigravity-usage")" = "$(pwd -P)" ]; then
-    npm uninstall -g --prefix "$prefix" antigravity-usage --no-audit --no-fund
-  fi
-  npm install -g --prefix "$prefix" . --no-audit --no-fund
-
+check_version() {
+  local want
   want="$(node -p 'require("./package.json").version')"
-  version="$("$prefix/bin/antigravity-usage" --version)"
+  version="$("$@" --version)" || return 1
   if [ "$version" != "$want" ]; then
-    echo "error: $prefix/bin/antigravity-usage reports '$version', expected '$want'" >&2
+    echo "error: $* reports '$version', expected '$want'" >&2
     return 1
   fi
+}
+
+prepare() {
+  local changes
+  if [ -e "$dir" ]; then
+    if [ ! -d "$dir/.git" ]; then
+      echo "error: $dir is not a git clone" >&2
+      return 1
+    fi
+    changes="$(git -C "$dir" status --porcelain)"
+    if [ -n "$changes" ]; then
+      echo "error: $dir has local changes" >&2
+      return 1
+    fi
+    cp -a "$dir/." "$tmp"
+    cd "$tmp"
+    if [[ "$(git config remote.origin.url)" =~ ^(https://github\.com/|git@github\.com:)eserlxl/antigravity-usage(\.git)?$ ]]; then
+      git remote set-url origin "$repo"
+    fi
+    if ! git pull --ff-only; then
+      echo "error: cannot fast-forward $dir" >&2
+      return 1
+    fi
+  else
+    git clone "$repo" "$tmp"
+    cd "$tmp"
+  fi
+  npm ci --include=dev --no-audit --no-fund
+  npm run build
+  check_version node dist/index.js
+}
+
+link_and_check() {
+  cd "$dir"
+  if ! npm install -g --prefix "$prefix" . --no-audit --no-fund; then
+    # npm itself may still be failing when we restore the previous links.
+    [ -n "${1:-}" ] || return 1
+    ln -sfnT "$dir" "$modules/$1"
+    ln -sfnT "../lib/node_modules/$1/dist/index.js" "$bin"
+  fi
+  check_version "$bin"
+}
+
+rollback() {
+  trap '' INT TERM
+  # A signal can arrive between the two renames.
+  if [ ! -d "$tmp" ]; then
+    if [[ "$previous" != antigravity-usage-lxl && "$modules/antigravity-usage-lxl" -ef "$dir" ]]; then
+      npm uninstall -g --prefix "$prefix" antigravity-usage-lxl --no-audit --no-fund || true
+    fi
+    mv -T "$dir" "$tmp"
+  fi
+  if [ -d "$old" ]; then
+    mv -T "$old" "$dir"
+    rm -rf "$tmp"
+    link_and_check "$previous"
+  else
+    rm -rf "$tmp"
+  fi
+  exit 1
+}
+
+# Wrapped in main so bash has read the whole script before we replace its clone.
+main() {
+  local repo="${ANTIGRAVITY_USAGE_REPO:-https://github.com/eserlxl/antigravity-usage-lxl.git}"
+  local version
+
+  mkdir -p "$prefix/share"
+  if [[ ! -e "$dir" && -d "$old/.git" ]]; then
+    mv -T "$old" "$dir"
+  elif [ -e "$old" ]; then
+    echo "error: review the previous backup at $old before retrying" >&2
+    return 1
+  fi
+
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' INT TERM
+  tmp="$(mktemp -d "$dir.tmp.XXXXXX")"
+  prepare
+
+  trap rollback EXIT
+  if [ -d "$dir" ]; then
+    if [[ "$modules/antigravity-usage" -ef "$dir" ]]; then
+      previous=antigravity-usage
+    elif [[ "$modules/antigravity-usage-lxl" -ef "$dir" ]]; then
+      previous=antigravity-usage-lxl
+    fi
+    mv -T "$dir" "$old"
+  fi
+  mv -T "$tmp" "$dir"
+
+  # Before 0.3.0 the old package name owned the command, blocking the new link.
+  if [ "$previous" = antigravity-usage ]; then
+    npm uninstall -g --prefix "$prefix" antigravity-usage --no-audit --no-fund
+  fi
+  link_and_check
+  trap - EXIT INT TERM
+  rm -rf "$old"
   echo "antigravity-usage $version installed, linked to $dir"
 }
 

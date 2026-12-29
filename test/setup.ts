@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+// A private umask would hide missing file permissions in the storage tests.
+process.umask(0o022)
+
 let home: string
 
 // Worker threads can cache the host home directory even after HOME changes.

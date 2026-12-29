@@ -4,15 +4,15 @@ How to install, update and remove `antigravity-usage`, and where it stores its f
 
 ## Install
 
-You need Node.js 18 or later, npm and git.
+You need Node.js 20.19+, 22.13+ or 24+, npm and git.
 
 ```bash
 git clone https://github.com/eserlxl/antigravity-usage-lxl.git ~/.local/share/antigravity-usage
 ~/.local/share/antigravity-usage/install.sh
 ```
 
-The script installs the dependencies, builds the tool and links the command into `~/.local/bin`, which must be on your
-`PATH`. It fails if the installed command does not report the version of the clone.
+The script installs the build tools even when `NODE_ENV=production`. It checks the built version before linking
+the command into `~/.local/bin`, which must be on your `PATH`.
 
 Do not use `npm install -g antigravity-usage`: that name on npm belongs to the original project.
 
@@ -21,6 +21,10 @@ Do not use `npm install -g antigravity-usage`: that name on npm belongs to the o
 ```bash
 ~/.local/share/antigravity-usage/install.sh
 ```
+
+Keep the dedicated clone clean. The installer refuses local changes and updates that cannot fast-forward.
+It pulls and builds in a temporary directory beside the clone. If linking fails or the installed command reports
+the wrong version, the installer restores the previous clone and checks its command again.
 
 **From 0.2.9-lxl.3 or older**, run the command twice. The old script pulls the new version and then stops with an
 error, because the package has a new name. The second run uses the new script, which replaces the old link. Your

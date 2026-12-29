@@ -59,7 +59,8 @@ describe('OAuth callback server', () => {
     await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
     const { redirect, state } = loginParams()
     expect(listen).toHaveBeenCalledOnce()
-    expect(listen.mock.instances[0].address()).toMatchObject({ address: '127.0.0.1' })
+    const server = listen.mock.instances[0] as Server
+    expect(server.address()).toMatchObject({ address: '127.0.0.1' })
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Opening browser'))
 
     const socket = createConnection(Number(new URL(redirect).port), '127.0.0.1')
@@ -82,7 +83,7 @@ describe('OAuth callback server', () => {
       expect(await (await page).text()).toContain('Login Successful')
       await login
       await closed
-      expect(listen.mock.instances[0].listening).toBe(false)
+      expect(server.listening).toBe(false)
       expect(getAccountManager().getActiveEmail()).toBe(email)
       expect(process.exit).not.toHaveBeenCalled()
     } finally {

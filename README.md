@@ -1,7 +1,7 @@
 # antigravity-usage-lxl
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/node-20.19%2B%20%7C%2022.13%2B%20%7C%2024%2B-brightgreen.svg)](https://nodejs.org)
 
 See how much of your Google Antigravity quota is left, in the terminal. The table shows both limits that apply to
 each model, the five-hour one and the weekly one, with the time until each resets. It works with the Antigravity IDE
@@ -31,9 +31,9 @@ You need no extra login if the Antigravity IDE is running or you are signed in t
 
 ## Install
 
-You need Node.js 18 or later, npm and git. `install.sh` builds the clone and links the `antigravity-usage` command into
-`~/.local/bin`. Run it again to update. See [Installation](docs/installation.md) for updating from an older version
-and for uninstalling.
+You need Node.js 20.19+, 22.13+ or 24+, npm and git. `install.sh` builds and checks a copy of the clone
+before linking `antigravity-usage` into `~/.local/bin`. Run it again to update. See [Installation](docs/installation.md)
+for updating from an older version and for uninstalling.
 
 ## Everyday use
 

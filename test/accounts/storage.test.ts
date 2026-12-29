@@ -36,7 +36,7 @@ vi.mock(import('node:fs'), async importOriginal => {
   const fs = await importOriginal()
   return {
     ...fs,
-    readFileSync: vi.fn(fs.readFileSync),
+    readFileSync: vi.fn(fs.readFileSync) as typeof fs.readFileSync,
     writeFileSync: vi.fn(fs.writeFileSync),
     renameSync: vi.fn(fs.renameSync)
   }
