@@ -4,7 +4,7 @@
 
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { version } from './version'
-import { setDebugMode } from './core/logger.js'
+import { error as logError, setDebugMode } from './core/logger.js'
 
 // Import commands
 import { loginCommand } from './commands/login.js'
@@ -24,7 +24,16 @@ function parseAccount(value: string): string {
   return value
 }
 
+function parsePort(value: string): number {
+  const port = Number(value)
+  if (!/^\d+$/.test(value) || port < 1 || port > 65535) {
+    throw new InvalidArgumentError('Port must be a decimal number from 1 to 65535.')
+  }
+  return port
+}
+
 const program = new Command()
+let actionStarted = false
 
 program
   .name('antigravity-usage')
@@ -32,6 +41,7 @@ program
   .version(version)
   .option('--debug', 'Enable debug mode')
   .hook('preAction', (thisCommand) => {
+    actionStarted = true
     const opts = thisCommand.opts()
     if (opts.debug) {
       setDebugMode(true)
@@ -44,7 +54,7 @@ program
   .description('Authenticate with Google (adds a new account)')
   .option('--no-browser', 'Do not open browser, print URL instead')
   .option('--manual', 'Manual login flow (copy-paste URL)')
-  .option('-p, --port <port>', 'Port for OAuth callback server', parseInt)
+  .option('-p, --port <port>', 'Port for OAuth callback server', parsePort)
   .action(loginCommand)
 
 // Logout command
@@ -125,5 +135,12 @@ program
   .action(doctorCommand)
 
 // Parse and run
-await program.parseAsync()
+try {
+  await program.parseAsync()
+} catch (err) {
+  // Commander reports argument errors before dispatching the action.
+  if (!actionStarted) throw err
+  logError(err instanceof Error ? err.message : String(err))
+  process.exitCode = 1
+}
 

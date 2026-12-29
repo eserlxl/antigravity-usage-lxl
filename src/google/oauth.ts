@@ -3,10 +3,11 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { createInterface } from 'node:readline/promises'
 import { URL, URLSearchParams } from 'node:url'
 import open from 'open'
-import inquirer from 'inquirer'
 import { TokenRefreshError } from '../core/errors.js'
 import { debug, info } from '../core/logger.js'
 import { getAccountManager } from '../accounts/index.js'
@@ -61,25 +62,6 @@ interface ProjectIdResult {
  */
 function generateState(): string {
   return randomBytes(32).toString('hex')
-}
-
-/**
- * Get available port for callback server
- */
-async function getAvailablePort(preferredPort?: number): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.listen(preferredPort || 0, '127.0.0.1', () => {
-      const address = server.address()
-      if (address && typeof address === 'object') {
-        const port = address.port
-        server.close(() => resolve(port))
-      } else {
-        reject(new Error('Failed to get server address'))
-      }
-    })
-    server.on('error', reject)
-  })
 }
 
 async function requestTokens(params: URLSearchParams): Promise<OAuthTokenResponse> {
@@ -392,11 +374,25 @@ async function completeLogin(code: string, redirectUri: string): Promise<OAuthRe
  * Start OAuth login flow
  */
 export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthResult> {
-  const port = await getAvailablePort(options.port)
-  const redirectUri = `http://127.0.0.1:${port}/callback`
   const state = generateState()
+  const server = options.manual ? null : createServer()
+  let port = options.port ?? 8080
+  if (server) {
+    try {
+      server.listen(options.port ?? 0, '127.0.0.1')
+      await once(server, 'listening')
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Failed to get server address')
+      port = address.port
+    } catch (err) {
+      server.close()
+      const reason = err instanceof Error ? err.message : String(err)
+      return { success: false, error: `Could not start OAuth callback server: ${reason}` }
+    }
+  }
   
-  debug('oauth', `Starting OAuth flow on port ${port}`)
+  const redirectUri = `http://127.0.0.1:${port}/callback`
+  debug('oauth', `Starting OAuth flow with redirect URI ${redirectUri}`)
   
   // Build authorization URL
   const authParams = new URLSearchParams({
@@ -412,7 +408,7 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
   const authUrl = `${OAUTH_CONFIG.authUrl}?${authParams.toString()}`
 
   // Manual flow check
-  if (options.manual) {
+  if (!server) {
     info('')
     info('MANUAL LOGIN MODE')
     info('1. Copy this URL and open it in your browser:')
@@ -423,27 +419,22 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
     info('4. Copy that ENTIRE localhost URL and paste it below.')
     info('')
     
-    const { pastedUrl } = await inquirer.prompt([
-      {
-        type: 'input',
-        name: 'pastedUrl',
-        message: 'Paste the full redirect URL here:',
-        validate: (input: string) => input.trim().length > 0 ? true : 'Please paste the URL'
-      }
-    ])
-    
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
+      const pastedUrl = await rl.question('Paste the full redirect URL here: ')
       const url = new URL(pastedUrl.trim())
+      if (url.searchParams.get('state') !== state) {
+        return { success: false, error: 'Invalid URL: State mismatch' }
+      }
       const code = url.searchParams.get('code')
-      const returnedState = url.searchParams.get('state')
       const errorParam = url.searchParams.get('error')
       
       if (errorParam) {
         return { success: false, error: errorParam }
       }
       
-      if (!code || returnedState !== state) {
-        return { success: false, error: 'Invalid URL: Missing code or state mismatch' }
+      if (!code) {
+        return { success: false, error: 'Invalid URL: Missing code' }
       }
       
       return await completeLogin(code, redirectUri)
@@ -452,107 +443,99 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
         return { success: false, error: err.message }
       }
       return { success: false, error: 'Invalid URL format' }
+    } finally {
+      rl.close()
     }
   }
   
-  return new Promise((resolve) => {
-    let resolved = false
-    
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-      if (resolved) return
-      
-      const url = new URL(req.url || '/', `http://127.0.0.1:${port}`)
-      
-      if (url.pathname === '/callback') {
-        const code = url.searchParams.get('code')
-        const returnedState = url.searchParams.get('state')
-        const errorParam = url.searchParams.get('error')
-        
-        if (errorParam) {
-          res.writeHead(400, { 'Content-Type': 'text/html' })
-          res.end('<html><body><h1>Login Failed</h1><p>You can close this window.</p></body></html>')
-          resolved = true
-          server.close()
-          resolve({ success: false, error: errorParam })
-          return
-        }
-        
-        if (!code || returnedState !== state) {
-          res.writeHead(400, { 'Content-Type': 'text/html' })
-          res.end('<html><body><h1>Invalid Request</h1><p>State mismatch or missing code.</p></body></html>')
-          resolved = true
-          server.close()
-          resolve({ success: false, error: 'Invalid callback' })
-          return
-        }
-        
-        let result: OAuthResult
-        try {
-          result = await completeLogin(code, redirectUri)
-        } catch (err) {
-          result = { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
-        }
+  const callback = new Promise<OAuthResult>(resolve => {
+    let handling = false
+    const timeout = setTimeout(() => resolve({ success: false, error: 'Login timed out' }), 2 * 60 * 1000)
 
-        if (result.success) {
-          const email = result.email
-            .replaceAll('&', '&amp;')
-            .replaceAll('<', '&lt;')
-            .replaceAll('>', '&gt;')
-            .replaceAll('"', '&quot;')
-            .replaceAll("'", '&#39;')
-          res.writeHead(200, { 'Content-Type': 'text/html' })
-          res.end(`
-            <html>
-              <body style="font-family: system-ui; padding: 40px; text-align: center;">
-                <h1>Login Successful!</h1>
-                <p>You are now logged in as <strong>${email}</strong>.</p>
-                <p>You can close this window and return to the terminal.</p>
-              </body>
-            </html>
-          `)
-        } else {
-          res.writeHead(500, { 'Content-Type': 'text/html' })
-          res.end('<html><body><h1>Login Failed</h1><p>Check the terminal for details.</p></body></html>')
-        }
-        resolved = true
-        server.close()
-        resolve(result)
+    server.on('request', async (req, res) => {
+      const target = req.url || '/'
+      const [path] = target.split('?', 1)
+      if (path !== '/callback') {
+        res.writeHead(404)
+        res.end('Not found')
+        return
       }
-    })
-    
-    server.listen(port, '127.0.0.1', async () => {
-      info('')
-      info('Opening browser for Google login...')
-      info('')
-      
-      if (options.noBrowser) {
-        info('Open this URL in your browser:')
-        info(authUrl)
+
+      const params = new URLSearchParams(target.slice(path.length))
+      if (params.get('state') !== state) {
+        res.writeHead(400, { 'Content-Type': 'text/html' })
+        res.end('<html><body><h1>Invalid Request</h1><p>State mismatch.</p></body></html>')
+        return
+      }
+      if (handling) {
+        res.writeHead(409)
+        res.end('Login already in progress')
+        return
+      }
+      handling = true
+      clearTimeout(timeout)
+
+      const code = params.get('code')
+      const errorParam = params.get('error')
+      if (errorParam || !code) {
+        res.writeHead(400, { 'Content-Type': 'text/html' })
+        res.end('<html><body><h1>Login Failed</h1><p>You can close this window.</p></body></html>')
+        resolve({ success: false, error: errorParam || 'Invalid callback' })
+        return
+      }
+
+      let result: OAuthResult
+      try {
+        result = await completeLogin(code, redirectUri)
+      } catch (err) {
+        result = { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+      }
+
+      if (result.success) {
+        const email = result.email
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+          .replaceAll("'", '&#39;')
+        res.writeHead(200, { 'Content-Type': 'text/html' })
+        res.end(`
+          <html>
+            <body style="font-family: system-ui; padding: 40px; text-align: center;">
+              <h1>Login Successful!</h1>
+              <p>You are now logged in as <strong>${email}</strong>.</p>
+              <p>You can close this window and return to the terminal.</p>
+            </body>
+          </html>
+        `)
       } else {
-        try {
-          await open(authUrl)
-          info('If the browser did not open, visit this URL:')
-          info(authUrl)
-        } catch (err) {
-          debug('oauth', 'Failed to open browser', err)
-          info('Could not open browser. Please visit this URL:')
-          info(authUrl)
-        }
+        res.writeHead(500, { 'Content-Type': 'text/html' })
+        res.end('<html><body><h1>Login Failed</h1><p>Check the terminal for details.</p></body></html>')
       }
-      
-      info('')
-      info('Waiting for authentication...')
+      resolve(result)
     })
-    
-    // Timeout after 2 minutes
-    setTimeout(() => {
-      if (!resolved) {
-        resolved = true
-        server.close()
-        resolve({ success: false, error: 'Login timed out' })
-      }
-    }, 2 * 60 * 1000)
+  }).finally(() => {
+    server.close()
+    server.closeAllConnections()
   })
+
+  info('')
+  if (options.noBrowser) {
+    info('Open this URL in your browser:')
+  } else {
+    try {
+      await open(authUrl)
+      info('Opening browser for Google login...')
+      info('If the browser did not open, visit this URL:')
+    } catch (err) {
+      debug('oauth', 'Failed to open browser', err)
+      info('Could not open browser. Please visit this URL:')
+    }
+  }
+  info(authUrl)
+  info('')
+  info('Waiting for authentication...')
+  return callback
 }
 
 /**

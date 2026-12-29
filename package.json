@@ -38,10 +38,8 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@types/inquirer": "^9.0.9",
     "cli-table3": "^0.6.5",
     "commander": "^12.1.0",
-    "inquirer": "^9.3.8",
     "open": "^10.1.0"
   },
   "devDependencies": {

@@ -3,6 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import open from 'open'
 import { getAccountManager } from '../../src/accounts/manager.js'
@@ -12,24 +13,21 @@ import {
 } from '../../src/google/oauth.js'
 
 const page = { writeHead: vi.fn(), end: vi.fn() }
-let callback: (req: { url: string }, res: typeof page) => Promise<void>
+const server = new EventEmitter()
 
 vi.mock('node:http', () => ({
-  createServer: (listener?: typeof callback) => {
-    if (listener) callback = listener
-    return {
-      listen: (_port: number, _host: string, ready: () => void) => ready(),
-      address: () => ({ port: 12345 }),
-      close: (done?: () => void) => done?.(),
-      on: vi.fn()
-    }
-  }
+  createServer: () => Object.assign(server, {
+    listen: () => queueMicrotask(() => server.emit('listening')),
+    address: () => ({ port: 12345 }),
+    close: () => server.removeAllListeners(),
+    closeAllConnections: vi.fn()
+  })
 }))
 
 vi.mock('open', () => ({
   default: vi.fn((url: string) => {
     const state = new URL(url).searchParams.get('state')
-    return callback({ url: `/callback?code=test&state=${state}` }, page)
+    server.emit('request', { url: `/callback?code=test&state=${state}` }, page)
   })
 }))
 
@@ -91,7 +89,19 @@ describe('OAuth requests', () => {
     })
 
     afterEach(() => {
+      const pending = vi.getTimerCount()
       vi.useRealTimers()
+      expect(pending).toBe(0)
+    })
+
+    it('prints the URL if the browser fails to open and times out after two minutes', async () => {
+      vi.mocked(open).mockRejectedValueOnce(new Error('No browser'))
+      const login = startOAuthFlow()
+      await vi.advanceTimersByTimeAsync(120_000)
+      await expect(login).resolves.toEqual({ success: false, error: 'Login timed out' })
+      expect(console.log).toHaveBeenCalledWith(vi.mocked(open).mock.calls[0][0])
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('Opening browser'))
+      expect(server.listenerCount('request')).toBe(0)
     })
 
     it.each(invalidTokenResponses)('leaves the existing login untouched after a bad exchange %s', async body => {

@@ -11,7 +11,7 @@ import { success, error as logError, info } from '../core/logger.js'
 import { resetTokenManager } from '../google/token-manager.js'
 
 interface LoginOptions {
-  noBrowser?: boolean
+  browser?: boolean
   port?: number
   manual?: boolean
 }
@@ -25,7 +25,7 @@ export async function loginCommand(options: LoginOptions): Promise<void> {
   }
   
   const result = await startOAuthFlow({
-    noBrowser: options.noBrowser,
+    noBrowser: options.browser === false,
     port: options.port,
     manual: options.manual
   })
@@ -40,10 +40,8 @@ export async function loginCommand(options: LoginOptions): Promise<void> {
     if (accounts.length > 1) {
       info(`\nYou now have ${accounts.length} accounts. Use \`antigravity-usage accounts list\` to see all.`)
     }
-    
-    process.exit(0)
   } else {
     logError(`Login failed: ${result.error}`)
-    process.exit(1)
+    process.exitCode = 1
   }
 }

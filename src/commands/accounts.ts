@@ -54,7 +54,7 @@ export async function addAccountCommand(): Promise<void> {
     renderAccountsTable(summaries)
   } else {
     logError(`Failed to add account: ${result.error}`)
-    process.exit(1)
+    process.exitCode = 1
   }
 }
 
