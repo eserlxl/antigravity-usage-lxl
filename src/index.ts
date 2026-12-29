@@ -2,7 +2,7 @@
  * antigravity-usage CLI entry point
  */
 
-import { Command, Option } from 'commander'
+import { Command, InvalidArgumentError, Option } from 'commander'
 import { version } from './version'
 import { setDebugMode } from './core/logger.js'
 
@@ -12,7 +12,17 @@ import { logoutCommand } from './commands/logout.js'
 import { statusCommand } from './commands/status.js'
 import { quotaCommand } from './commands/quota.js'
 import { doctorCommand } from './commands/doctor.js'
-import { accountsCommand } from './commands/accounts.js'
+import {
+  addAccountCommand, currentAccountCommand, listAccountsCommand,
+  refreshAccountCommand, removeAccountCommand, switchAccountCommand
+} from './commands/accounts.js'
+
+function parseAccount(value: string): string {
+  if (!value.trim()) {
+    throw new InvalidArgumentError('Account email cannot be empty.')
+  }
+  return value
+}
 
 const program = new Command()
 
@@ -39,7 +49,8 @@ program
 
 // Logout command
 program
-  .command('logout [email]')
+  .command('logout')
+  .argument('[email]', 'Account to log out', parseAccount)
   .description('Remove stored credentials')
   .option('--all', 'Logout from all accounts')
   .action((email, options) => logoutCommand(options, email))
@@ -49,7 +60,7 @@ program
   .command('status')
   .description('Show current authentication status')
   .option('--all', 'Show status for all accounts')
-  .option('-a, --account <email>', 'Show status for specific account')
+  .option('-a, --account <email>', 'Show status for specific account', parseAccount)
   .action(statusCommand)
 
 // Quota command (default)
@@ -60,7 +71,7 @@ program
   .addOption(new Option('-m, --method <method>', 'Quota method')
     .choices(['auto', 'local', 'agy', 'google']).default('auto'))
   .option('--all', 'Show quota for all accounts')
-  .option('-a, --account <email>', 'Show quota for specific account')
+  .option('-a, --account <email>', 'Show quota for specific account', parseAccount)
   .option('--refresh', 'Force refresh (ignore cache)')
   .option('--all-models', 'Include autocomplete models (Gemini 2.5) in quota display')
   .action(quotaCommand)
@@ -69,42 +80,43 @@ program
 const accountsCmd = program
   .command('accounts')
   .description('Manage multiple accounts')
+  .action(listAccountsCommand)
 
 accountsCmd
   .command('list')
   .description('List all accounts')
   .option('--refresh', 'Show refresh tip')
-  .action((options) => accountsCommand('list', [], options))
+  .action(listAccountsCommand)
 
 accountsCmd
   .command('add')
   .description('Add a new account (triggers OAuth login)')
-  .action(() => accountsCommand('add', [], {}))
+  .action(addAccountCommand)
 
 accountsCmd
-  .command('switch <email>')
+  .command('switch')
+  .argument('<email>', 'Account to switch to', parseAccount)
   .description('Switch to a different account')
-  .action((email) => accountsCommand('switch', [email], {}))
+  .action(switchAccountCommand)
 
 accountsCmd
-  .command('remove <email>')
+  .command('remove')
+  .argument('<email>', 'Account to remove', parseAccount)
   .description('Remove an account')
   .option('--force', 'Skip confirmation')
-  .action((email, options) => accountsCommand('remove', [email], options))
+  .action(removeAccountCommand)
 
 accountsCmd
   .command('current')
   .description('Show current active account')
-  .action(() => accountsCommand('current', [], {}))
+  .action(currentAccountCommand)
 
 accountsCmd
-  .command('refresh [email]')
+  .command('refresh')
+  .argument('[email]', 'Account to refresh', parseAccount)
   .description('Refresh account tokens')
   .option('--all', 'Refresh all accounts')
-  .action((email, options) => accountsCommand('refresh', email ? [email] : [], options))
-
-// Default action for accounts command (show list)
-accountsCmd.action(() => accountsCommand('list', [], {}))
+  .action(refreshAccountCommand)
 
 // Doctor command
 program
@@ -113,5 +125,5 @@ program
   .action(doctorCommand)
 
 // Parse and run
-program.parse()
+await program.parseAsync()
 

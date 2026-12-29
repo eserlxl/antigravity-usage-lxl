@@ -5,8 +5,7 @@
 import { getTokenManager, getTokenManagerForAccount } from '../google/token-manager.js'
 import { getAccountManager } from '../accounts/index.js'
 import { maskEmail, maskToken } from '../core/mask.js'
-import { info, warn } from '../core/logger.js'
-import { isDebugMode } from '../core/logger.js'
+import { info, warn, error as logError, isDebugMode } from '../core/logger.js'
 import Table from 'cli-table3'
 
 interface StatusOptions {
@@ -115,15 +114,22 @@ function showAllAccountsStatus(): void {
 }
 
 export function statusCommand(options: StatusOptions = {}): void {
+  if (options.all && options.account !== undefined) {
+    logError('Cannot combine --account with --all.')
+    process.exitCode = 1
+    return
+  }
+
   if (options.all) {
     showAllAccountsStatus()
     return
   }
   
-  if (options.account) {
+  if (options.account !== undefined) {
     const manager = getAccountManager()
-    if (!manager.hasAccount(options.account)) {
+    if (!options.account || !manager.hasAccount(options.account)) {
       warn(`Account '${options.account}' not found.`)
+      process.exitCode = 1
       return
     }
     showSingleAccountStatus(options.account)

@@ -13,10 +13,16 @@ interface LogoutOptions {
 }
 
 export function logoutCommand(options: LogoutOptions, email?: string): void {
-  const manager = getAccountManager()
+  if (options.all && email !== undefined) {
+    logError('Cannot combine an account email with --all.')
+    process.exitCode = 1
+    return
+  }
 
+  const manager = getAccountManager()
   if (email !== undefined && (!email || !manager.hasAccount(email))) {
     warn(`Account '${email}' not found.`)
+    process.exitCode = 1
     return
   }
 

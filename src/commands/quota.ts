@@ -199,6 +199,12 @@ function handleQuotaError(err: unknown): never {
 }
 
 export async function quotaCommand(options: QuotaOptions): Promise<void> {
+  if (options.all && options.account !== undefined) {
+    logError('Cannot combine --account with --all.')
+    process.exitCode = 1
+    return
+  }
+
   if (options.account !== undefined && (!options.account || !getAccountManager().hasAccount(options.account))) {
     logError(`Account '${options.account}' not found.`)
     process.exit(1)

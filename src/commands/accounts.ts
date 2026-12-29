@@ -2,6 +2,7 @@
  * Accounts command - manage multiple accounts
  */
 
+import { createInterface } from 'node:readline/promises'
 import { getAccountManager } from '../accounts/index.js'
 import { startOAuthFlow } from '../google/oauth.js'
 import { getTokenManagerForAccount, resetTokenManager } from '../google/token-manager.js'
@@ -94,7 +95,7 @@ export function switchAccountCommand(email: string): void {
 /**
  * Remove an account
  */
-export function removeAccountCommand(email: string, options: RemoveOptions): void {
+export async function removeAccountCommand(email: string, options: RemoveOptions): Promise<void> {
   const manager = getAccountManager()
   
   // Check if account exists
@@ -103,12 +104,25 @@ export function removeAccountCommand(email: string, options: RemoveOptions): voi
     process.exit(1)
   }
   
-  // Confirmation warning (unless --force)
   if (!options.force) {
-    warn(`This will remove account '${email}' and all its data.`)
-    info('Use --force to skip this warning.')
-    // In a real CLI, we'd prompt for confirmation here
-    // For now, just proceed
+    if (!process.stdin.isTTY) {
+      logError('Removal requires a terminal. Use --force to skip confirmation.')
+      process.exitCode = 1
+      return
+    }
+
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      // Ctrl-C and Ctrl-D reject the question; both mean no.
+      const answer = await rl.question(`Remove account '${email}' and all its data? [y/N] `).catch(() => '')
+      if (!['y', 'yes'].includes(answer.trim().toLowerCase())) {
+        info('Removal cancelled.')
+        process.exitCode = 1
+        return
+      }
+    } finally {
+      rl.close()
+    }
   }
   
   const removed = manager.removeAccount(email)
@@ -183,6 +197,12 @@ function refreshFailure(err: unknown): string {
  * Refresh account tokens
  */
 export async function refreshAccountCommand(email: string | undefined, options: RefreshOptions): Promise<void> {
+  if (options.all && email !== undefined) {
+    logError('Cannot combine an account email with --all.')
+    process.exitCode = 1
+    return
+  }
+
   const manager = getAccountManager()
   
   // Refresh all accounts
@@ -229,7 +249,7 @@ export async function refreshAccountCommand(email: string | undefined, options: 
   }
   
   // Refresh specific or active account
-  const targetEmail = email || manager.getActiveEmail()
+  const targetEmail = email ?? manager.getActiveEmail()
   
   if (!targetEmail) {
     logError('No account specified and no active account.')
@@ -259,54 +279,5 @@ export async function refreshAccountCommand(email: string | undefined, options: 
   } catch (err) {
     logError(`${targetEmail}: ${refreshFailure(err)}`)
     process.exit(1)
-  }
-}
-
-/**
- * Main accounts command handler - dispatches to subcommands
- */
-export async function accountsCommand(
-  subcommand: string,
-  args: string[],
-  options: { refresh?: boolean; force?: boolean; all?: boolean }
-): Promise<void> {
-  switch (subcommand) {
-    case 'list':
-      listAccountsCommand({ refresh: options.refresh })
-      break
-      
-    case 'add':
-      await addAccountCommand()
-      break
-      
-    case 'switch':
-      if (!args[0]) {
-        logError('Please specify an account email to switch to.')
-        console.log('Usage: antigravity-usage accounts switch <email>')
-        process.exit(1)
-      }
-      switchAccountCommand(args[0])
-      break
-      
-    case 'remove':
-      if (!args[0]) {
-        logError('Please specify an account email to remove.')
-        console.log('Usage: antigravity-usage accounts remove <email>')
-        process.exit(1)
-      }
-      removeAccountCommand(args[0], { force: options.force })
-      break
-      
-    case 'current':
-      currentAccountCommand()
-      break
-      
-    case 'refresh':
-      await refreshAccountCommand(args[0], { all: options.all })
-      break
-      
-    default:
-      // Default to list if no subcommand
-      listAccountsCommand({ refresh: options.refresh })
   }
 }

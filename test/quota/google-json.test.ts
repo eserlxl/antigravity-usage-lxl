@@ -236,6 +236,22 @@ describe('quota --json with a saved Google account', () => {
     expect(getAccountManager().getActiveEmail()).toBeNull()
   })
 
+  it('rejects --account with --all before looking up accounts or fetching quota', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const lookup = vi.spyOn(getAccountManager(), 'hasAccount')
+    vi.mocked(readFileSync).mockClear()
+
+    await quotaCommand({ account: email, all: true, json: true })
+
+    expect(process.exitCode).toBe(1)
+    expect(lookup).not.toHaveBeenCalled()
+    expect(readFileSync).not.toHaveBeenCalled()
+    expect(console.log).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(detectAntigravityProcess).not.toHaveBeenCalled()
+    expect(fetchQuotaAgy).not.toHaveBeenCalled()
+  })
+
   it('rejects an unknown --account before making a request', async () => {
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
     const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
