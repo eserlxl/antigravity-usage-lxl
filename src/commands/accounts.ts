@@ -114,6 +114,7 @@ export function removeAccountCommand(email: string, options: RemoveOptions): voi
   const removed = manager.removeAccount(email)
   
   if (removed) {
+    resetTokenManager()
     success(`Account '${email}' removed.`)
     
     // Show remaining accounts
@@ -127,7 +128,7 @@ export function removeAccountCommand(email: string, options: RemoveOptions): voi
     }
   } else {
     logError(`Failed to remove account: ${email}`)
-    process.exit(1)
+    process.exitCode = 1
   }
 }
 

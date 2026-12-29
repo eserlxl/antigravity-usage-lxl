@@ -3,11 +3,11 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AccountManager, getAccountManager } from '../../src/accounts/manager.js'
 import * as storage from '../../src/accounts/storage.js'
-import { getAccountsDir } from '../../src/core/env.js'
+import { getAccountsDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
 import type { StoredTokens } from '../../src/quota/types.js'
 
 const createTestTokens = (email: string): StoredTokens => ({
@@ -90,6 +90,24 @@ describe('accounts/manager', () => {
       expect(metadata?.lastUsed).not.toBe(addedAt)
     })
 
+    it.each(['test@example.com', 'other@example.com'])('should remove only a legacy login of the same account (%s)', legacyEmail => {
+      const email = 'test@example.com'
+      mkdirSync(getAccountsDir(), { recursive: true })
+      writeFileSync(getTokensPath(), JSON.stringify(createTestTokens(legacyEmail)))
+      getAccountManager().addAccount(createTestTokens(email), email)
+      expect(existsSync(getTokensPath())).toBe(legacyEmail !== email)
+    })
+
+    it('should keep the new login when the legacy file cannot be removed', () => {
+      const email = 'test@example.com'
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      mkdirSync(getTokensPath(), { recursive: true })
+      const manager = getAccountManager()
+      manager.addAccount(createTestTokens(email), email)
+      expect(manager.getActiveEmail()).toBe(email)
+      expect(warn).toHaveBeenCalledOnce()
+    })
+
     it('should set first account as active', () => {
       const manager = getAccountManager()
       
@@ -139,6 +157,39 @@ describe('accounts/manager', () => {
   })
 
   describe('removeAccount', () => {
+    it('should keep both copies when the config cannot be updated', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      const tokens = createTestTokens(email)
+      manager.addAccount(tokens, email)
+      writeFileSync(getTokensPath(), JSON.stringify(tokens))
+      writeFileSync(getGlobalConfigPath(), '{')
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      expect(manager.removeAccount(email)).toBe(false)
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining('config.json'))
+      expect(manager.getTokens(email)).toEqual(tokens)
+      expect(JSON.parse(readFileSync(getTokensPath(), 'utf-8'))).toEqual(tokens)
+      expect(readFileSync(getGlobalConfigPath(), 'utf-8')).toBe('{')
+    })
+
+    it('should remove the legacy copy first and keep the account active if directory removal fails', () => {
+      const manager = getAccountManager()
+      const email = 'test@example.com'
+      manager.addAccount(createTestTokens(email), email)
+      writeFileSync(getTokensPath(), JSON.stringify(createTestTokens(email)))
+      vi.spyOn(storage, 'deleteAccount').mockImplementationOnce(() => {
+        expect(existsSync(getTokensPath())).toBe(false)
+        expect(manager.getActiveEmail()).toBe(email)
+        return false
+      })
+
+      expect(manager.removeAccount(email)).toBe(false)
+      expect(storage.deleteAccount).toHaveBeenCalledWith(email)
+      expect(manager.getActiveEmail()).toBe(email)
+    })
+
     it('should remove an account', () => {
       const manager = getAccountManager()
       manager.addAccount(createTestTokens('test@example.com'), 'test@example.com')
@@ -169,11 +220,23 @@ describe('accounts/manager', () => {
       manager.addAccount(createTestTokens('user1@example.com'), 'user1@example.com')
       manager.addAccount(createTestTokens('user2@example.com'), 'user2@example.com')
       
-      const count = manager.removeAllAccounts()
-      
-      expect(count).toBe(2)
+      expect(manager.removeAllAccounts()).toEqual({ removed: 2, failed: [] })
       expect(manager.getAccountEmails()).toEqual([])
       expect(manager.getActiveEmail()).toBeNull()
+    })
+
+    it('should report failures and activate a remaining account', () => {
+      const manager = getAccountManager()
+      const remaining = 'one@example.com'
+      const active = 'two@example.com'
+      manager.addAccount(createTestTokens(remaining), remaining)
+      manager.addAccount(createTestTokens(active), active)
+      const remove = storage.deleteAccount
+      vi.spyOn(storage, 'deleteAccount').mockImplementation(email => email !== remaining && remove(email))
+
+      expect(manager.removeAllAccounts()).toEqual({ removed: 1, failed: [remaining] })
+      expect(manager.getAccountEmails()).toEqual([remaining])
+      expect(manager.getActiveEmail()).toBe(remaining)
     })
   })
 

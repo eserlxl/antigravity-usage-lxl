@@ -10,7 +10,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync
+  statSync,
+  unlinkSync
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { getAccountsDir, getAccountDir, getTokensPath } from '../core/env.js'
@@ -323,6 +324,26 @@ export function deleteAccountCache(email: string): void {
 // ============================================================
 // Account deletion
 // ============================================================
+
+export function deleteLegacyTokens(account?: Partial<StoredTokens>): boolean {
+  const path = getTokensPath()
+  try {
+    if (account) {
+      const legacy = JSON.parse(readFileSync(path, 'utf-8'))
+      // A legacy login without an email can only be identified by its credentials during migration.
+      const matches = legacy?.email
+        ? legacy.email === account.email
+        : (account.accessToken && legacy?.accessToken === account.accessToken) ||
+          (account.refreshToken && legacy?.refreshToken === account.refreshToken)
+      if (!matches) return false
+    }
+    unlinkSync(path)
+    return true
+  } catch (err) {
+    if (err instanceof SyntaxError || (err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw new Error(`Could not remove ${path}`, { cause: err })
+  }
+}
 
 /**
  * Delete an account and all its data

@@ -5,7 +5,7 @@
  * It routes to the active account in the new multi-account structure.
  */
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { getTokensPath, getConfigDir, getAccountDir } from '../core/env.js'
 import { writeJsonAtomic } from '../core/files.js'
@@ -18,6 +18,7 @@ import {
   saveAccountTokens,
   loadAccountTokens,
   parseStoredTokens,
+  deleteLegacyTokens,
   deleteAccount,
   accountExists
 } from '../accounts/storage.js'
@@ -53,6 +54,7 @@ export function saveTokens(tokens: StoredTokens): void {
   if (!getActiveAccountEmail()) {
     setActiveAccountEmail(email)
   }
+  deleteLegacyTokens(tokens)
 }
 
 /**
@@ -107,20 +109,8 @@ export function deleteTokens(): boolean {
     return deleteAccount(activeEmail)
   }
   
-  // Fallback to legacy path
-  const path = getTokensPath()
-  
-  debug('storage', `Deleting tokens at legacy path ${path}`)
-  
-  if (!existsSync(path)) {
-    debug('storage', 'No tokens file to delete')
-    return false
-  }
-  
   try {
-    unlinkSync(path)
-    debug('storage', 'Tokens deleted successfully')
-    return true
+    return deleteLegacyTokens()
   } catch (err) {
     debug('storage', 'Failed to delete tokens', err)
     return false

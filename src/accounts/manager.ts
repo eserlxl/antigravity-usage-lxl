@@ -2,7 +2,7 @@
  * Account manager - orchestrates multi-account operations
  */
 
-import { debug } from '../core/logger.js'
+import { debug, warn, error as logError } from '../core/logger.js'
 import { 
   listAccountEmails, 
   loadAccountTokens, 
@@ -11,10 +11,13 @@ import {
   loadAccountMetadata,
   saveAccountMetadata,
   accountExists,
+  deleteLegacyTokens,
   deleteAccount as deleteAccountDir,
   updateLastUsed
 } from './storage.js'
-import { 
+import {
+  loadConfig,
+  saveConfig,
   getActiveAccountEmail, 
   setActiveAccountEmail 
 } from './config.js'
@@ -163,6 +166,13 @@ export class AccountManager {
     
     // Set as active account
     setActiveAccountEmail(email)
+
+    try {
+      deleteLegacyTokens({ ...tokens, email })
+    } catch (err) {
+      // The new login is saved, so a leftover copy must not turn it into a failure.
+      warn((err as Error).message)
+    }
     
     debug('account-manager', `Account ${email} added and set as active`)
   }
@@ -176,43 +186,36 @@ export class AccountManager {
       return false
     }
     
-    // If removing active account, clear active
-    const activeEmail = getActiveAccountEmail()
-    if (email === activeEmail) {
-      setActiveAccountEmail(null)
+    const config = loadConfig()
+    try {
+      // Reads can fall back to defaults, so verify the config can be saved before deleting credentials.
+      saveConfig(config)
+      deleteLegacyTokens({ email })
+    } catch (err) {
+      logError((err as Error).message)
+      return false
     }
-    
-    const deleted = deleteAccountDir(email)
-    
-    // If we deleted the active and there are other accounts, set first as active
-    if (deleted && email === activeEmail) {
-      const remaining = this.getAccountEmails()
-      if (remaining.length > 0) {
-        setActiveAccountEmail(remaining[0])
-        debug('account-manager', `Set ${remaining[0]} as new active account`)
-      }
+
+    if (!deleteAccountDir(email)) return false
+    if (email === config.activeAccount) {
+      setActiveAccountEmail(this.getAccountEmails()[0] ?? null)
     }
-    
-    return deleted
+    return true
   }
   
   /**
    * Remove all accounts
    */
-  removeAllAccounts(): number {
+  removeAllAccounts(): { removed: number; failed: string[] } {
     const emails = this.getAccountEmails()
-    let count = 0
-    
-    for (const email of emails) {
-      if (deleteAccountDir(email)) {
-        count++
-      }
+    const failed = emails.filter(email => !this.removeAccount(email))
+    const active = this.getActiveEmail()
+    const remaining = active && failed.includes(active) ? active : failed[0] ?? null
+    if (remaining !== active) {
+      setActiveAccountEmail(remaining)
     }
-    
-    setActiveAccountEmail(null)
-    debug('account-manager', `Removed ${count} accounts`)
-    
-    return count
+
+    return { removed: emails.length - failed.length, failed }
   }
   
   /**
