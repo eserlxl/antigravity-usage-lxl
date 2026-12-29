@@ -28,7 +28,7 @@ A fast, lightweight, and powerful CLI tool to track your Antigravity model quota
 
 - This fork includes local daemon discovery and Gemini 4 model support from Hsinchu-AI-Developer.
 - All three methods show five-hour and weekly limits in quota tables and include `quotaGroups` in `--json` when available (based on upstream PR #23). Buckets use 0–100 and models use 0–1.
-- Tests use temporary home and config directories and fake `agy` and `crontab` executables.
+- Tests use temporary home and config directories and a fake `agy` executable.
 
 ## Quick Start (No Login Required) 🚀
 
@@ -92,17 +92,6 @@ By default, `antigravity-usage quota` uses `-m auto` and tries these methods in 
 ---
 
 ## Features
-
-### 🤖 Auto Wakeup (macOS & Linux)
-Never waste quota again. Automatically wake up your AI models to maximize your daily limits.
-- **Fully Automatic**: Runs in the background via native system scheduler - no need to keep terminal or Antigravity open
-- **Native Cron Integration**: Schedule-based triggers (every N hours, daily, or custom cron)
-- **Smart Quota-Reset Detection**: Zero-waste mode that detects when quota resets
-- **Multi-Account Support**: Trigger all your accounts simultaneously
-- **Built-in Safety**: Cooldown protection, retry logic, detailed history tracking
-- **Platform Support**: Currently available on **macOS and Linux** (Windows support coming soon)
-
-See the [Wakeup Command](#antigravity-usage-wakeup-) section for full details.
 
 ### 🔐 Multi-Account Management
 Manage multiple Google accounts and compare quota across Personal, Work, and other accounts.
@@ -173,90 +162,6 @@ Troubleshoot issues with your setup. Checks env vars, auth status, and local ser
 
 ### `antigravity-usage status`
 Quickly check if your auth tokens are valid or expired.
-
-### `antigravity-usage wakeup` 🚀
-**Never waste quota again.** Automatically wake up your AI models at strategic times to maximize your daily limits.
-
-> **Platform Support:** Currently available on **macOS** and **Linux**. Windows support (via Task Scheduler) is coming soon.
-
-```bash
-antigravity-usage wakeup config     # Interactive setup (takes 30 seconds)
-antigravity-usage wakeup install    # Install to native system cron
-antigravity-usage wakeup status     # Check configuration & next run
-antigravity-usage wakeup test       # Test trigger manually (interactive)
-antigravity-usage wakeup history    # View trigger history
-```
-
-**Quick Test with Flags:**
-```bash
-# Test with specific email and model
-antigravity-usage wakeup test -e your@gmail.com -m claude-sonnet-4-5
-
-# Full command with custom prompt
-antigravity-usage wakeup test --email your@gmail.com --model gemini-3-flash --prompt "hello"
-
-# Mix flags (missing ones will be prompted)
-antigravity-usage wakeup test -e your@gmail.com
-```
-
-**Available Options:**
-- `-e, --email <email>` - Account email to use for testing
-- `-m, --model <model>` - Model ID to test (e.g., claude-sonnet-4-5, gemini-3-flash)
-- `-p, --prompt <prompt>` - Test prompt to send (default: "hi")
-
-**Why This Matters:**
-Your Antigravity quota resets every ~5 hours, but if you don't use it, you lose it. The wakeup feature ensures you **automatically trigger** both Claude and Gemini models to keep your quota flowing.
-
-#### 🎯 Intelligent Model Selection
-Zero configuration needed. Automatically wakes up:
-- **`claude-sonnet-4-5`** → Triggers the entire Claude family
-- **`gemini-3-flash`** → Triggers Gemini flash quota group
-- **`gemini-3-pro-low`** → Triggers Gemini pro quota group
-
-All three models combined ensure comprehensive coverage and optimal quota utilization across all available AI models and quota groups.
-
-#### ⚡️ Two Powerful Trigger Modes
-
-**1. Schedule-Based** (Native Cron Integration)
-Runs locally on your machine with zero dependencies:
-- **Interval Mode**: Every N hours (e.g., every 6 hours)
-- **Daily Mode**: At specific times (e.g., 9 AM, 5 PM)
-- **Custom Mode**: Advanced cron expressions for power users
-- **Portable Design**: Auto-detects Node.js path for seamless operation across different machines
-
-```bash
-antigravity-usage wakeup install
-# ✅ Installs to your system's native crontab (macOS/Linux)
-# ✅ Runs even when terminal/antigravity is closed
-# ✅ Persists across reboots
-# ✅ Works on any machine with Node.js installed
-```
-
-**2. Smart Quota-Reset Detection** (Zero-Waste Mode)
-The most intelligent trigger mode. Automatically detects when:
-- Quota is at **100%** (unused)
-- Reset time is **~5 hours away** (just reset)
-- No cooldown conflicts
-
-When triggered, it wakes up **ALL** your accounts simultaneously, ensuring none of your quota goes to waste.
-
-#### 🛡️ Built-in Safety Features
-- **Cooldown Protection**: Prevents duplicate triggers (1-hour default)
-- **Multi-Account Support**: Trigger for specific accounts or all at once
-- **Detailed History**: Track every trigger with timestamps and results
-- **Graceful Failures**: Automatic retry logic with exponential backoff
-- **Token Efficiency**: Minimal output tokens (just 1 token per request)
-
-#### 📊 Real-Time Monitoring
-```bash
-antigravity-usage wakeup status
-```
-Shows:
-- ✅ Enabled/disabled status
-- 📅 Next scheduled run time
-- 🎯 Selected models and accounts
-- 📝 Last trigger result
-- ⚙️ Cron installation status
 
 ## Configuration
 Data is stored in your system's standard config location:

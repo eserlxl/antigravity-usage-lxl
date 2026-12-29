@@ -70,7 +70,7 @@ async function fetchQuotaGoogle(): Promise<QuotaSnapshot> {
   const codeAssistResponse = await client.loadCodeAssist()
   debug('service', 'Code assist response received', JSON.stringify(codeAssistResponse))
   
-  // Save project ID to token storage for future use (for triggers, etc.)
+  // Save project ID to token storage for future use
   if (codeAssistResponse?.cloudaicompanionProject) {
     const projectId = extractProjectId(codeAssistResponse.cloudaicompanionProject)
     if (projectId) {
