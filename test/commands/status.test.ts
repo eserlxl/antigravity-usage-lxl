@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { ensureAccountDir, setActiveAccountEmail } from '../../src/accounts/index.js'
 import { listAccountsCommand } from '../../src/commands/accounts.js'
 import { doctorCommand } from '../../src/commands/doctor.js'
@@ -28,6 +29,28 @@ describe('login status across commands', () => {
     command()
     return print.mock.calls.flat().join('\n')
   }
+
+  it.each([80, 100])('wraps complete account addresses at %i columns', width => {
+    const columns = process.stdout.columns
+    process.stdout.columns = width
+    try {
+      const emails = ['firstname.lastname.long@example-one.com', 'firstname.lastname.long@example-two.com']
+      for (const email of emails) {
+        ensureAccountDir(email)
+        writeFileSync(join(getAccountDir(email), 'tokens.json'), '{}')
+      }
+      setActiveAccountEmail(emails[0])
+
+      const result = stripVTControlCharacters(output(() => statusCommand({ all: true })))
+      const lines = result.split('\n').filter(line => line.startsWith('│'))
+      expect(lines.every(line => line.length <= 74)).toBe(true)
+      const accounts = lines.slice(1).map(line => line.split('│')[1].trim()).join('')
+      for (const email of emails) expect(accounts).toContain(email)
+      expect(result).toContain('Invalid or missing')
+    } finally {
+      process.stdout.columns = columns
+    }
+  })
 
   it.each([
     [{}, '❌', 'Not logged in', 'Status: Not logged in'],

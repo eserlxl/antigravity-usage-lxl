@@ -87,6 +87,8 @@ function showAllAccountsStatus(): void {
   
   const table = new Table({
     head: ['Account', 'Status', 'Token Expiry'],
+    wordWrap: true,
+    wrapOnWordBoundary: false,
     style: {
       head: ['cyan'],
       border: ['gray']

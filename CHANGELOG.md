@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `quota --all` now says why it shows saved figures, in the table and as `error` in the JSON entry.
+- The account tables show long addresses whole, on a second line where needed.
 
 ## 0.4.1
 

@@ -77,6 +77,8 @@ export function renderAccountsTable(accounts: AccountSummary[]): void {
 
   const tableOptions: Table.TableConstructorOptions = {
     head: ['Account', 'Status', 'Credits', 'Last Used'],
+    wordWrap: true,
+    wrapOnWordBoundary: false,
     style: {
       head: ['cyan'],
       border: ['gray']
@@ -207,6 +209,8 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
     head: showWeekly
       ? ['Account', 'Source', 'Credits', '5h Remaining', 'Weekly Remaining']
       : ['Account', 'Source', 'Credits', 'Quota Remaining'],
+    wordWrap: true,
+    wrapOnWordBoundary: false,
     style: {
       head: ['cyan'],
       border: ['gray']

@@ -51,6 +51,21 @@ it('keeps the active marker and short relative times visible in the accounts lis
   expect(output).toContain('<1m ago')
 })
 
+it.each([80, 100])('wraps complete account addresses at %i columns', width => {
+  process.stdout.columns = width
+  const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const emails = ['firstname.lastname.long@example-one.com', 'firstname.lastname.long@example-two.com']
+  renderAccountsTable(emails.map((email, i) => ({
+    email, isActive: i === 0, status: 'valid', lastUsed: null
+  })))
+
+  const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+  const lines = output.split('\n').filter(line => line.startsWith('│'))
+  expect(lines.every(line => line.length <= (width === 80 ? 62 : 75))).toBe(true)
+  const accounts = lines.slice(1).map(line => line.split('│')[1].trim()).join('')
+  for (const email of emails) expect(accounts).toContain(email)
+})
+
 describe('renderAllQuotaTable', () => {
   function rows(results: AllAccountsQuotaResult[], width = 80, allModels = false) {
     process.stdout.columns = width
@@ -61,6 +76,25 @@ describe('renderAllQuotaTable', () => {
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(width)
     return lines.map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
   }
+
+  it.each([80, 100])('wraps addresses and keeps quota and error details at %i columns', width => {
+    process.stdout.columns = width
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const emails = ['firstname.lastname.long@example-one.com', 'firstname.lastname.long@example-two.com']
+    renderAllQuotaTable([
+      { ...account(emails[0], [], [group('Gemini', 80, 50)]), isActive: true },
+      { email: emails[1], isActive: false, status: 'error', error: 'Connection failed' }
+    ])
+
+    const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+    const lines = output.split('\n').filter(line => line.startsWith('│'))
+    expect(lines.every(line => line.length <= (width === 80 ? 80 : 100))).toBe(true)
+    const accounts = lines.slice(1).map(line => line.split('│')[1].trim()).join('')
+    for (const email of emails) expect(accounts).toContain(email)
+    expect(output).toContain('████████░░ 80%')
+    expect(output).toContain('█████░░░░░ 50%')
+    expect(output).toContain('Connection failed')
+  })
 
   it.each([80, 100])('shows complete bars and independent group minima at %i columns', width => {
     const gemini = group('Gemini', 80, 90)
@@ -104,7 +138,7 @@ describe('renderAllQuotaTable', () => {
 
     expect(table[1][0]).toMatch(/^\[\*\] long-account/)
     expect(table[1][1]).toBe('C 48h')
-    expect(table[2][1]).toBe('C <1m')
+    expect(table.find(row => row[0] === 'old@example.com')?.[1]).toBe('C <1m')
   })
 
   it('lists why saved figures are shown for cached rows', () => {
