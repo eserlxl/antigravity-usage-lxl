@@ -13,6 +13,7 @@
 - `doctor` masks the account address in the tokens file path.
 - `accounts add` now accepts `--no-browser`, `--manual` and `--port` (`-p`), like `login`.
 - The build no longer writes the unused type file `dist/index.d.ts` and takes about a third of the time.
+- `logout` removes an old copy of the same login even when it has no address.
 
 ## 0.4.1
 

@@ -75,6 +75,30 @@ describe('logout', () => {
     expect(process.exitCode).toBe(exitCode)
   })
 
+  it.each(['accessToken', 'refreshToken'] as const)('removes an addressless legacy copy with the same %s', key => {
+    manager.addAccount({ ...tokens, email }, email)
+    const legacy = { ...tokens, accessToken: 'old', refreshToken: 'old', [key]: tokens[key] }
+    writeFileSync(getTokensPath(), JSON.stringify(legacy))
+
+    logoutCommand({})
+
+    expect(manager.hasAccount(email)).toBe(false)
+    expect(existsSync(getTokensPath())).toBe(false)
+    expect(getTokenManager().isLoggedIn()).toBe(false)
+    expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('preserves an addressless legacy login with different tokens', () => {
+    manager.addAccount({ ...tokens, email }, email)
+    const legacy = { ...tokens, accessToken: 'old', refreshToken: 'old' }
+    writeFileSync(getTokensPath(), JSON.stringify(legacy))
+
+    logoutCommand({})
+
+    expect(manager.hasAccount(email)).toBe(false)
+    expect(loadLegacyTokens()).toEqual(legacy)
+  })
+
   it('leaves the legacy login alone for an unknown account', () => {
     mkdirSync(getConfigDir(), { recursive: true })
     writeFileSync(getTokensPath(), JSON.stringify(tokens))
@@ -176,7 +200,7 @@ describe('logout', () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(email))
     expect(console.log).not.toHaveBeenCalled()
     expect(manager.hasAccount(other)).toBe(command !== 'logout --all')
-    expect(existsSync(getTokensPath())).toBe(command !== 'logout --all')
+    expect(existsSync(getTokensPath())).toBe(false)
     expect(manager.getActiveEmail()).toBe(email)
   })
 })

@@ -191,7 +191,7 @@ export class AccountManager {
     try {
       // Reads can fall back to defaults, so verify the config can be saved before deleting credentials.
       saveConfig(config)
-      deleteLegacyTokens({ email })
+      deleteLegacyTokens({ ...loadAccountTokens(email), email })
     } catch (err) {
       logError((err as Error).message)
       return false
