@@ -195,30 +195,24 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
 
   const totalWidth = process.stdout.columns || 80
 
-  let colWidths: number[] | undefined
-
-  if (totalWidth < 80) {
-    colWidths = undefined
-  } else if (totalWidth < 100) {
-    colWidths = showWeekly ? [21, 8, 10, 17, 18] : [25, 8, 12, 18]
-  } else {
-    colWidths = showWeekly ? [30, 14, 14, 18, 18] : [30, 14, 15, 20]
-  }
+  // Below 100 columns the account gets what the other columns and the borders leave.
+  const colWidths = totalWidth < 100
+    ? showWeekly
+      ? [Math.max(12, totalWidth - 59), 8, 10, 17, 18]
+      : [Math.max(12, totalWidth - 43), 8, 12, 18]
+    : showWeekly ? [30, 14, 14, 18, 18] : [30, 14, 15, 20]
 
   const tableOptions: Table.TableConstructorOptions = {
     head: showWeekly
       ? ['Account', 'Source', 'Credits', '5h Remaining', 'Weekly Remaining']
       : ['Account', 'Source', 'Credits', 'Quota Remaining'],
+    colWidths,
     wordWrap: true,
     wrapOnWordBoundary: false,
     style: {
       head: ['cyan'],
       border: ['gray']
     }
-  }
-
-  if (colWidths) {
-    tableOptions.colWidths = colWidths
   }
 
   const table = new Table(tableOptions)

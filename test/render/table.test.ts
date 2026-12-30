@@ -78,6 +78,23 @@ describe('renderAllQuotaTable', () => {
       .map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
   }
 
+  it.each([72, 79, 80, 99])('fits both quota tables and wraps complete addresses at %i columns', width => {
+    for (const weekly of [false, true]) {
+      process.stdout.columns = width
+      const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const email = 'firstname.lastname.long@example-one.com'
+      renderAllQuotaTable([account(email, [0.8], weekly ? [group('Gemini', 80, 50)] : undefined)])
+
+      const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+      const lines = output.split('\n').filter(line => /^[┌├└│]/.test(line))
+      expect(lines.every(line => line.length <= width)).toBe(true)
+      const address = lines.filter(line => line.startsWith('│')).slice(1)
+        .map(line => line.split('│')[1].trim()).join('')
+      expect(address).toBe(email)
+      stdout.mockRestore()
+    }
+  })
+
   it.each([80, 100])('wraps addresses and keeps quota and error details at %i columns', width => {
     process.stdout.columns = width
     const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
