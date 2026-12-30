@@ -73,11 +73,12 @@ export async function fetchQuota(method: QuotaMethod = 'auto', getManager: () =>
   }
 
   const manager = getManager()
-  if (!manager.isLoggedIn()) throw new NoAuthMethodAvailableError()
+  const reasons = `   IDE: ${firstLine(localError)}
+   agy: ${firstLine(agyError)}`
+  if (!manager.isLoggedIn()) throw new NoAuthMethodAvailableError(reasons)
   debug('service', 'User is logged in, falling back to Google method')
   warn(`Using Google, which may leave out some models and limits.
-   IDE: ${firstLine(localError)}
-   agy: ${firstLine(agyError)}`)
+${reasons}`)
   return fetchQuotaGoogle(manager)
 }
 

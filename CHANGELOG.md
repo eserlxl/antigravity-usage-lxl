@@ -20,6 +20,7 @@
 - When input closes at a prompt, `login --manual` reports that no redirect URL was received and `accounts remove` cancels the removal.
 - When `agy` hangs, `auto` and `quota -m agy` say that it timed out after 15 seconds.
 - `accounts refresh` prints one check mark per account, and its lines start at the same column.
+- When no login is available, `auto` says why the IDE and `agy` failed.
 
 ## 0.4.1
 

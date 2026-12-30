@@ -495,12 +495,19 @@ exec /bin/sleep 3`)
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
     })
 
-    it('suggests all three methods if local and agy fail without a Google login', async () => {
+    it.each([
+      ['fails', "echo 'agy: not signed in, run agy login' >&2\nexit 1", 'agy: not signed in, run agy login'],
+      ['hangs', "trap '' TERM\nexec /bin/sleep 3", 'timed out after 0.5 seconds']
+    ])('explains why local and agy cannot be used without a Google login when agy %s', async (_, script, reason) => {
       vi.mocked(localModule.detectAntigravityProcesses).mockResolvedValue([])
       vi.mocked(tokenManagerModule.getTokenManager().isLoggedIn).mockReturnValue(false)
+      fakeAgy(script)
 
       await expect(fetchQuota()).rejects.toMatchObject({
-        name: 'NoAuthMethodAvailableError', message: expect.stringMatching(/IDE.*agy CLI.*antigravity-usage login/)
+        name: 'NoAuthMethodAvailableError',
+        message: `Unable to fetch quota. Start Antigravity in your IDE, sign in to the agy CLI, or run \`antigravity-usage login\`.
+   IDE: Antigravity language server is not running. Please start Antigravity in your IDE.
+   agy: ${reason}`
       })
       expect(fetchQuotaAgy).toHaveBeenCalledOnce()
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()

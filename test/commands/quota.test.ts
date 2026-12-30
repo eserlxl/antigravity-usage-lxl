@@ -40,7 +40,7 @@ describe('quota --json', () => {
   }
 
   it.each<[unknown, string[]]>([
-    [new NoAuthMethodAvailableError(), ['❌ Unable to fetch quota. Start Antigravity in your IDE, sign in to the agy CLI, or run `antigravity-usage login`.']],
+    [new NoAuthMethodAvailableError('   IDE: closed\n   agy: signed out'), ['❌ Unable to fetch quota. Start Antigravity in your IDE, sign in to the agy CLI, or run `antigravity-usage login`.\n   IDE: closed\n   agy: signed out']],
     [new AntigravityNotRunningError(), [
       '❌ Antigravity language server is not running. Please start Antigravity in your IDE.',
       '\nTip: Make sure Antigravity is running in your IDE (VSCode, etc.)'
