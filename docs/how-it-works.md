@@ -78,8 +78,8 @@ For one account, `--json` prints a snapshot.
 Each group has `buckets` with a `bucketId`, a `window` (`5h` or `weekly`), `remainingPercentage` and, if known,
 `resetTime`. A missing group or bucket means the limit is unknown.
 
-A model with a known reset has `resetTime` and `timeUntilResetMs`. The second is measured when the data is fetched and
-does not run down in cached figures, so use `resetTime` for a countdown.
+A model with a known reset has `resetTime` and, if it was still ahead when the data was fetched, `timeUntilResetMs`. The
+second does not run down in cached figures, so use `resetTime` for a countdown.
 
 `--all --json` prints an array with one entry per account, even if every request fails. Each entry has `email`,
 `isActive` and `status`. With no accounts, the command exits with `1` without printing JSON.

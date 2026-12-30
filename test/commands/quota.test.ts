@@ -238,13 +238,14 @@ describe('quota --json', () => {
       }]
     }]
   ])('keeps saved %s when a fresh snapshot has only prompt credits', async (_, saved) => {
-    storage.saveAccountCache(email, { cachedAt: snapshot.timestamp, ttl: 0, data: saved })
+    const entry = { cachedAt: snapshot.timestamp, ttl: 0, data: saved }
+    storage.saveAccountCache(email, entry)
     vi.mocked(fetchQuota).mockResolvedValueOnce(creditsOnly)
 
     await quotaCommand({ json: true })
 
     expect(output()).toEqual(creditsOnly)
-    expect(storage.loadAccountCache(email)?.data).toEqual(saved)
+    expect(storage.loadAccountCache(email)).toEqual(entry)
   })
 
   it('updates the cache of a credits-only account when no saved figures exist', async () => {

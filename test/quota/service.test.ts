@@ -106,6 +106,7 @@ describe('quota service', () => {
 
     it('starts the Google summary before models settle and keeps it when models fail', async () => {
       const modelsSettled = vi.fn()
+      google.loadCodeAssist.mockResolvedValueOnce({ planInfo: { monthlyPromptCredits: 200 }, availablePromptCredits: 150 })
       google.fetchAvailableModels.mockImplementationOnce(async () => {
         await Promise.resolve()
         modelsSettled()
