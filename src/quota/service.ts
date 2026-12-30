@@ -104,8 +104,13 @@ async function fetchQuotaGoogle(tokenManager: TokenManager): Promise<QuotaSnapsh
   if (codeAssistResponse?.cloudaicompanionProject) {
     const projectId = extractProjectId(codeAssistResponse.cloudaicompanionProject)
     if (projectId) {
-      tokenManager.setProjectId(projectId)
-      debug('service', `Project ID saved: ${projectId}`)
+      try {
+        tokenManager.setProjectId(projectId)
+        debug('service', `Project ID saved: ${projectId}`)
+      } catch (err) {
+        // The message of a file error holds the path, and with it the account address.
+        warn(`Could not save project ID: ${(err as NodeJS.ErrnoException).code ?? 'unknown error'}`)
+      }
     }
   }
   

@@ -15,6 +15,7 @@
 - The build no longer writes the unused type file `dist/index.d.ts` and takes about a third of the time.
 - `logout` removes an old copy of the same login even when it has no address.
 - A login with a damaged config no longer leaves behind a new account or replaces an existing login.
+- Google quota still appears with a warning when the project ID cannot be saved.
 
 ## 0.4.1
 

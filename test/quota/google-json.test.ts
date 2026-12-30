@@ -191,6 +191,35 @@ describe('quota --json with a saved Google account', () => {
     expect(vi.mocked(fetch).mock.calls[1][1]?.headers).toMatchObject({ Authorization: 'Bearer new-access' })
   })
 
+  it('shows Google quota when the project ID cannot be saved', async () => {
+    const stderr = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+    const path = join(getAccountDir(email), 'tokens.json')
+    vi.mocked(writeFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: 'EACCES' })
+    })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(fixture.loadCodeAssist))
+      .mockResolvedValueOnce(Response.json(fixture.fetchAvailableModels))
+      .mockResolvedValueOnce(Response.json(fixture.retrieveUserQuotaSummary))
+    process.exitCode = 0
+
+    await quotaCommand({ method: 'google', json: true })
+
+    expect(process.exitCode).toBe(0)
+    expect(exit).not.toHaveBeenCalled()
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject({ method: 'google', models: expectedModels })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/\/v1internal:retrieveUserQuotaSummary$/),
+      expect.objectContaining({ body: JSON.stringify({ project: 'quota-fixture' }) })
+    )
+    expect(stderr).toHaveBeenCalledOnce()
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Could not save project ID: EACCES'))
+    expect(stderr.mock.calls[0][0]).not.toContain(email)
+    expect(stderr.mock.calls[0][0]).not.toContain(path)
+  })
+
   it.runIf(process.platform === 'linux')('replaces the token file when saving the project', async () => {
     const path = join(getAccountDir(email), 'tokens.json')
     const original = statSync(path)
