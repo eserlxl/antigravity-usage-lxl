@@ -79,6 +79,36 @@ describe('logout', () => {
     expect(loadLegacyTokens()).toEqual(tokens)
   })
 
+  it.each([false, true])('handles a missing active account directory with legacy=%s', legacy => {
+    manager.addAccount({ ...tokens, email: other }, other)
+    manager.addAccount({ ...tokens, email }, email)
+    storage.deleteAccount(email)
+    if (legacy) saveTokens(tokens)
+
+    logoutCommand({})
+
+    expect(process.exitCode).toBe(exitCode)
+    expect(console.error).not.toHaveBeenCalled()
+    if (legacy) {
+      expect(existsSync(getTokensPath())).toBe(false)
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Logged out'))
+    } else {
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Not logged in.'))
+    }
+    expect(manager.getAccountEmails()).toEqual([other])
+    expect(manager.getTokens(other)).toEqual({ ...tokens, email: other })
+  })
+
+  it('still fails when an explicit account matches a missing active directory', () => {
+    manager.addAccount({ ...tokens, email }, email)
+    storage.deleteAccount(email)
+
+    logoutCommand({}, email)
+
+    expect(process.exitCode).toBe(1)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('not found'))
+  })
+
   it('preserves a legacy login for another address', () => {
     manager.addAccount({ ...tokens, email }, email)
     writeFileSync(getTokensPath(), JSON.stringify({ ...tokens, email: other }))

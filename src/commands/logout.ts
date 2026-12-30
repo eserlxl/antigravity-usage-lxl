@@ -26,7 +26,8 @@ export function logoutCommand(options: LogoutOptions, email?: string): void {
     return
   }
 
-  const target = email ?? manager.getActiveEmail()
+  const active = email ?? manager.getActiveEmail()
+  const target = active && manager.hasAccount(active) ? active : null
   if (options.all || !target) {
     try {
       const { removed, failed } = options.all ? manager.removeAllAccounts() : { removed: 0, failed: [] }
@@ -63,7 +64,7 @@ export function logoutCommand(options: LogoutOptions, email?: string): void {
   resetTokenManager()
   success(`Logged out of ${target}.`)
   if (manager.getAccountEmails().length > 0) {
-    const active = manager.getActiveEmail() || 'none'
-    info(email ? `Active account: ${active}` : `Switched to: ${active}`)
+    const next = manager.getActiveEmail() || 'none'
+    info(email ? `Active account: ${next}` : `Switched to: ${next}`)
   }
 }
