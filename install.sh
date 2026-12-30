@@ -73,7 +73,7 @@ rollback() {
   fi
   if [ -d "$old" ]; then
     mv -T "$old" "$dir"
-    link_and_check "$previous" || true
+    [ -z "$previous" ] || link_and_check "$previous" || true
   fi
   rm -rf "$tmp"
   exit 1

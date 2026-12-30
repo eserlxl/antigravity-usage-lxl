@@ -141,6 +141,17 @@ describe.runIf(process.platform === 'linux')('install.sh', () => {
     expect(readdirSync(join(home, '.local/bin'))).toEqual([])
   })
 
+  it('leaves an unlinked clone unlinked when its first installation fails', () => {
+    release('0.3.1')
+    mkdirSync(share, { recursive: true })
+    git(share, 'clone', '-q', repo, dir)
+    configure(dir)
+    install('installed', 1)
+    expect(git(dir, 'status', '--porcelain')).toBe('')
+    expect(readdirSync(modules)).toEqual([])
+    expect(readdirSync(join(home, '.local/bin'))).toEqual([])
+  })
+
   it.each(['ci', 'build', 'start', 'built'])('keeps the original clone and link when %s fails', step => {
     prepareUpdate()
     const head = git(dir, 'rev-parse', 'HEAD')

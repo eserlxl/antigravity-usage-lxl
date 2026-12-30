@@ -29,6 +29,7 @@
 - `quota --help` says that `--refresh` belongs to `--all`, and where `--all` and `--account` get their figures.
 - When Google returns only prompt credits after a quota request fails, `quota` warns why on stderr and keeps saved model or group figures in the cache.
 - Google rate limit errors show the requested wait time in single-account and `quota --all` output.
+- `install.sh` leaves no broken `antigravity-usage` command behind when the first installation from a clone fails at its last step.
 
 ## 0.4.1
 
