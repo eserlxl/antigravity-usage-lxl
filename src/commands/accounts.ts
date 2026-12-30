@@ -193,10 +193,10 @@ export async function refreshAccountCommand(email: string | undefined, options: 
         const tokenManager = getTokenManagerForAccount(e)
         if (tokenManager.isTokenExpired()) {
           await tokenManager.refreshToken()
-          success(`  ✅ ${e}`)
+          success(e)
           successCount++
         } else {
-          info(`  ⏭️  ${e} (token still valid)`)
+          info(`⏭️  ${e} (token still valid)`)
           successCount++
         }
       } catch (err) {
@@ -244,7 +244,7 @@ export async function refreshAccountCommand(email: string | undefined, options: 
     
     await tokenManager.refreshToken()
     resetTokenManager()
-    success(`\n✅ Token refreshed for ${targetEmail}`)
+    success(`Token refreshed for ${targetEmail}`)
   } catch (err) {
     logError(`${targetEmail}: ${refreshFailure(err)}`)
     process.exit(1)
