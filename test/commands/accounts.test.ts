@@ -8,8 +8,9 @@ import { getGlobalConfigPath } from '../../src/core/env.js'
 
 const question = vi.fn()
 const close = vi.fn()
+const listenOnce = vi.fn()
 vi.mock('node:readline/promises', () => ({
-  createInterface: vi.fn(() => ({ question, close }))
+  createInterface: vi.fn(() => ({ question, close, once: listenOnce }))
 }))
 
 describe('accounts remove', () => {
@@ -65,6 +66,18 @@ describe('accounts remove', () => {
     expect(manager.hasAccount(email)).toBe(false)
     expect(manager.getActiveEmail()).toBe(other)
     expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('cancels removal when input closes without an answer', async () => {
+    question.mockReturnValueOnce(new Promise(() => {}))
+    const removal = removeAccountCommand(email, {})
+    expect(listenOnce).toHaveBeenCalledWith('close', expect.any(Function))
+    listenOnce.mock.calls[0][1]()
+    await removal
+
+    expect(console.log).toHaveBeenCalledWith('Removal cancelled.')
+    expect(process.exitCode).toBe(1)
+    expect(manager.getTokens(email)).toEqual({ ...tokens, email })
   })
 
   it('refuses non-terminal input and suggests --force', async () => {

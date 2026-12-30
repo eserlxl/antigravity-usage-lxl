@@ -5,11 +5,11 @@
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { createInterface } from 'node:readline/promises'
 import { URL, URLSearchParams } from 'node:url'
 import open from 'open'
 import { TokenRefreshError } from '../core/errors.js'
 import { debug, info } from '../core/logger.js'
+import { ask } from '../core/prompt.js'
 import { getAccountManager } from '../accounts/index.js'
 import type { OAuthTokenResponse, StoredTokens } from '../quota/types.js'
 import {
@@ -419,9 +419,11 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
     info('4. Copy that ENTIRE localhost URL and paste it below.')
     info('')
     
-    const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
-      const pastedUrl = await rl.question('Paste the full redirect URL here: ')
+      const pastedUrl = await ask('Paste the full redirect URL here: ')
+      if (pastedUrl === undefined) {
+        return { success: false, error: 'No redirect URL received' }
+      }
       const url = new URL(pastedUrl.trim())
       if (url.searchParams.get('state') !== state) {
         return { success: false, error: 'Invalid URL: State mismatch' }
@@ -443,8 +445,6 @@ export async function startOAuthFlow(options: OAuthOptions = {}): Promise<OAuthR
         return { success: false, error: err.message }
       }
       return { success: false, error: 'Invalid URL format' }
-    } finally {
-      rl.close()
     }
   }
   

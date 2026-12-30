@@ -2,12 +2,12 @@
  * Accounts command - manage multiple accounts
  */
 
-import { createInterface } from 'node:readline/promises'
 import { getAccountManager } from '../accounts/index.js'
 import { getTokenManagerForAccount, resetTokenManager } from '../google/token-manager.js'
 import { renderAccountsTable } from '../render/table.js'
 import { NetworkError, TokenRefreshError } from '../core/errors.js'
 import { success, warn, error as logError, info } from '../core/logger.js'
+import { ask } from '../core/prompt.js'
 
 interface RemoveOptions {
   force?: boolean
@@ -80,17 +80,11 @@ export async function removeAccountCommand(email: string, options: RemoveOptions
       return
     }
 
-    const rl = createInterface({ input: process.stdin, output: process.stdout })
-    try {
-      // Ctrl-C and Ctrl-D reject the question; both mean no.
-      const answer = await rl.question(`Remove account '${email}' and all its data? [y/N] `).catch(() => '')
-      if (!['y', 'yes'].includes(answer.trim().toLowerCase())) {
-        info('Removal cancelled.')
-        process.exitCode = 1
-        return
-      }
-    } finally {
-      rl.close()
+    const answer = await ask(`Remove account '${email}' and all its data? [y/N] `)
+    if (!['y', 'yes'].includes((answer ?? '').trim().toLowerCase())) {
+      info('Removal cancelled.')
+      process.exitCode = 1
+      return
     }
   }
   

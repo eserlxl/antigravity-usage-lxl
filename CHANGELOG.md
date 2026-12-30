@@ -17,6 +17,7 @@
 - A login with a damaged config no longer leaves behind a new account or replaces an existing login.
 - Google quota still appears with a warning when the project ID cannot be saved.
 - `accounts current` says when the credentials of the active account are missing and what to run.
+- When input closes at a prompt, `login --manual` reports that no redirect URL was received and `accounts remove` cancels the removal.
 
 ## 0.4.1
 

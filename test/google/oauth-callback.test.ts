@@ -10,8 +10,9 @@ import { startOAuthFlow } from '../../src/google/oauth.js'
 const localFetch = fetch
 const question = vi.fn()
 const close = vi.fn()
+const listenOnce = vi.fn()
 vi.mock('node:readline/promises', () => ({
-  createInterface: () => ({ question, close })
+  createInterface: () => ({ question, close, once: listenOnce })
 }))
 vi.mock('open', () => ({ default: vi.fn() }))
 
@@ -136,6 +137,19 @@ describe('OAuth callback server', () => {
     expect(loginParams().redirect).toBe('http://127.0.0.1:8080/callback')
     expect(listen).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('reports a missing redirect URL when manual login input closes', async () => {
+    question.mockReturnValueOnce(new Promise(() => {}))
+    const login = loginCommand({ manual: true })
+    expect(listenOnce).toHaveBeenCalledWith('close', expect.any(Function))
+    listenOnce.mock.calls[0][1]()
+    await login
+
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Login failed: No redirect URL received'))
+    expect(process.exitCode).toBe(1)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
   })
 })
 
