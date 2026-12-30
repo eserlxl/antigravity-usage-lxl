@@ -8,6 +8,7 @@
 - `quota -m google` no longer prints `Prompt credits: 0 / 0` with an empty table for an account without credits.
 - When Google denies permission (HTTP 403), the message says so instead of asking for a new login.
 - `logout` no longer fails when the active account is already gone. It says `Not logged in.` or removes an old tokens file.
+- When two limits are equally low, the table shows the later reset time, because the model stays blocked until then.
 
 ## 0.4.1
 

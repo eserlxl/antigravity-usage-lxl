@@ -156,6 +156,21 @@ describe('printQuotaTable', () => {
     expect(tableRows().slice(1)).toEqual([['Carbon', '🔴 20%', '<1m', '🟠 40%', '2d 2h']])
   })
 
+  it.each([false, true])('shows the later known reset for equal limits (reversed %s)', reversed => {
+    const buckets = [
+      bucket('5h', 0, '2026-12-29T08:00:00Z'), bucket('5h', 0, '2026-12-29T11:00:00Z'),
+      bucket('weekly', 0), bucket('weekly', 0, '2026-12-30T07:00:00Z')
+    ]
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [],
+      quotaGroups: [{ displayName: 'Shared', buckets: reversed ? buckets.reverse() : buckets }]
+    })
+
+    expect(tableRows().slice(1)).toEqual([['Shared', '❌ EXHAUSTED', '4h 0m', '❌ EXHAUSTED', '1d 0h']])
+  })
+
   it('combines all groups of a model and hides those that only hidden models use', () => {
     const group = (displayName: string, description: string, ...buckets: ReturnType<typeof bucket>[]) =>
       ({ displayName, description, buckets })

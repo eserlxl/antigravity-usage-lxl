@@ -59,13 +59,10 @@ function formatResetTime(bucket?: QuotaGroupBucketInfo): string {
 }
 
 export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): QuotaGroupBucketInfo | undefined {
-  let lowest: QuotaGroupBucketInfo | undefined
-  for (const bucket of buckets) {
-    if (bucket.window === window && (!lowest || bucket.remainingPercentage < lowest.remainingPercentage)) {
-      lowest = bucket
-    }
-  }
-  return lowest
+  // With equal figures the later reset counts, because the model stays blocked until then.
+  return buckets.filter(bucket => bucket.window === window).sort((a, b) =>
+    a.remainingPercentage - b.remainingPercentage ||
+    (timeUntilResetMs(b.resetTime) ?? 0) - (timeUntilResetMs(a.resetTime) ?? 0))[0]
 }
 
 export function quotaGroupRows(snapshot: QuotaSnapshot, allModels?: boolean) {

@@ -11,6 +11,7 @@ model figures only when the account has no group data.
 When groups are available, the single-account table matches model names to group descriptions. Each model shows
 its group's lowest remaining percentage and the corresponding reset time for each window. A model with no matching
 group shows `N/A` for both limits and reset times. A group that matches no model gets its own row.
+When two limits are equally low, the later reset time counts.
 
 Without `--all-models`, both tables omit Gemini 2.5 autocomplete models and groups matched only by those models.
 Groups shared with visible models still count. For each account, `--all` shows the lowest remaining percentage
