@@ -4,7 +4,7 @@
 
 import { debug } from '../core/logger.js'
 import type { QuotaSnapshot, ModelQuotaInfo, PromptCreditsInfo, QuotaGroupSummaryInfo } from '../quota/types.js'
-import { bucketPercentage, hasValidModelLabel, modelFraction, promptCredits, timeUntilResetMs } from '../quota/values.js'
+import { bucketPercentage, hasValidModelLabel, isAutocompleteOnly, modelFraction, promptCredits, timeUntilResetMs } from '../quota/values.js'
 import type {
   LoadCodeAssistResponse,
   FetchAvailableModelsResponse,
@@ -29,7 +29,7 @@ function parseModelInfo(modelId: string, model: ModelInfo): ModelQuotaInfo {
     isExhausted: remainingPercentage === 0 || quotaInfo?.isExhausted === true,
     resetTime,
     timeUntilResetMs: timeUntilResetMs(resetTime),
-    isAutocompleteOnly: modelId.includes('gemini-2.5') || label.includes('Gemini 2.5')
+    isAutocompleteOnly: isAutocompleteOnly(modelId, label)
   }
 }
 

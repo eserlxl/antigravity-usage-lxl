@@ -45,3 +45,7 @@ export function hasValidModelLabel(model: unknown): model is Record<string, unkn
   return (label === undefined || typeof label === 'string') &&
     (displayName === undefined || typeof displayName === 'string')
 }
+
+export function isAutocompleteOnly(modelId: string, label: string): boolean {
+  return modelId.includes('gemini-2.5') || label.includes('Gemini 2.5')
+}

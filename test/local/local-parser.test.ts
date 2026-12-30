@@ -1,166 +1,138 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { parseLocalQuotaSnapshot } from '../../src/local/local-parser.js'
-import type { ConnectUserStatus } from '../../src/local/connect-client.js'
 
 describe('local-parser', () => {
   describe('parseLocalQuotaSnapshot', () => {
-    it('should parse valid user status', () => {
-      const userStatus: ConnectUserStatus = {
-        isAuthenticated: true,
-        email: 'test@example.com',
-        quota: {
-          promptCredits: {
-            used: 50,
-            limit: 500,
-            remaining: 450
+    afterEach(() => vi.useRealTimers())
+
+    it('parses a wrapped IDE status', () => {
+      vi.useFakeTimers({ now: Date.parse('2026-01-15T11:00:00Z'), toFake: ['Date'] })
+      const resetTime = '2026-01-15T12:00:00Z'
+      const response = {
+        userStatus: {
+          isAuthenticated: true,
+          email: 'test@example.com',
+          planStatus: {
+            availablePromptCredits: 450,
+            planInfo: { monthlyPromptCredits: 500 }
           },
-          models: [
-            {
-              modelId: 'gemini-2.0',
-              label: 'Gemini 2.0',
-              quota: {
-                remainingPercentage: 0.8,
-                remaining: 80,
-                limit: 100,
-                resetTime: '2026-01-15T12:00:00Z',
-                timeUntilResetMs: 3600000
+          cascadeModelConfigData: {
+            clientModelConfigs: [
+              {
+                modelOrAlias: { model: 'gemini-2.0' },
+                modelId: 'alternate-id',
+                label: 'Gemini 2.0',
+                quotaInfo: { remainingFraction: 0.8, resetTime }
               },
-              isExhausted: false
-            }
-          ]
+              { label: 'Reset', quotaInfo: { resetTime } }
+            ]
+          }
         }
       }
 
-      const snapshot = parseLocalQuotaSnapshot(userStatus)
-
-      expect(snapshot.method).toBe('local')
-      expect(snapshot.promptCredits).toEqual({
-        available: 450,
-        monthly: 500,
-        usedPercentage: 0.1,
-        remainingPercentage: 0.9
-      })
-
-      expect(snapshot.models).toHaveLength(1)
-      expect(snapshot.models[0]).toEqual({
-        modelId: 'gemini-2.0',
-        label: 'Gemini 2.0',
-        remainingPercentage: 0.8,
-        isExhausted: false,
-        resetTime: '2026-01-15T12:00:00Z',
-        timeUntilResetMs: 3600000,
-        isAutocompleteOnly: false
+      expect(parseLocalQuotaSnapshot(response)).toEqual({
+        timestamp: '2026-01-15T11:00:00.000Z',
+        method: 'local',
+        email: 'test@example.com',
+        promptCredits: {
+          available: 450,
+          monthly: 500,
+          usedPercentage: 0.1,
+          remainingPercentage: 0.9
+        },
+        models: [
+          {
+            modelId: 'gemini-2.0',
+            label: 'Gemini 2.0',
+            remainingPercentage: 0.8,
+            isExhausted: false,
+            resetTime,
+            timeUntilResetMs: 3600000,
+            isAutocompleteOnly: false
+          },
+          {
+            modelId: 'unknown',
+            label: 'Reset',
+            remainingPercentage: 0,
+            isExhausted: true,
+            resetTime,
+            timeUntilResetMs: 3600000,
+            isAutocompleteOnly: false
+          }
+        ]
       })
     })
 
-    it('should handle missing prompt credits', () => {
-      const userStatus: ConnectUserStatus = {
-        quota: {
-          models: []
-        }
-      }
-
-      const snapshot = parseLocalQuotaSnapshot(userStatus)
-      expect(snapshot.promptCredits).toBeUndefined()
+    it.each([[null], [[]], ['invalid'], [{ userStatus: null }]])('rejects an invalid IDE status %j', response => {
+      expect(() => parseLocalQuotaSnapshot(response)).toThrow('Invalid user status response')
     })
 
-    it('derives missing remaining credits from the limit and usage', () => {
-      const snapshot = parseLocalQuotaSnapshot({ quota: { promptCredits: { limit: 100, used: 35 } } })
+    it.each([
+      { isAuthenticated: false },
+      { userStatus: { isAuthenticated: false } },
+      { isAuthenticated: false, userStatus: {} }
+    ])('rejects an unauthenticated IDE status %j', response => {
+      expect(() => parseLocalQuotaSnapshot(response)).toThrow('Local user is not authenticated')
+    })
 
-      expect(snapshot.promptCredits).toEqual({
-        monthly: 100, available: 65, usedPercentage: 0.35, remainingPercentage: 0.65
-      })
+    it.each([
+      {},
+      { planStatus: { planInfo: { monthlyPromptCredits: 100 } } },
+      { planStatus: { availablePromptCredits: 65 } }
+    ])('handles missing prompt credits in %j', response => {
+      expect(parseLocalQuotaSnapshot(response).promptCredits).toBeUndefined()
     })
 
     it('bounds model fractions and keeps both zero and explicitly exhausted models flagged', () => {
-      const models = [
-        { modelId: 'empty', quota: { remainingPercentage: 0 }, isExhausted: false },
-        { modelId: 'negative', quota: { remainingPercentage: -0.1 } },
-        { modelId: 'full', quota: { remainingPercentage: 1.1 } },
-        { modelId: 'blocked', quota: { remainingPercentage: 0.145 }, isExhausted: true },
-        { modelId: 'unknown', quota: { remainingPercentage: Infinity } }
+      const clientModelConfigs = [
+        { modelId: 'empty', quotaInfo: { remainingFraction: 0 }, isExhausted: false },
+        { modelId: 'negative', quotaInfo: { remainingFraction: -0.1, isExhausted: false } },
+        { modelId: 'full', displayName: 'Full', quotaInfo: { remainingFraction: 1.1 } },
+        { modelId: 'blocked', quotaInfo: { remainingFraction: 0.145 }, isExhausted: true },
+        { label: 'Blocked', quotaInfo: { remainingFraction: 0.5, isExhausted: true } },
+        { modelId: 'limited', isExhausted: true },
+        { modelId: 'invalid-fraction', quotaInfo: { remainingFraction: Infinity } }
       ]
-      expect(parseLocalQuotaSnapshot({ quota: { models } }).models).toMatchObject([
+      const response = { cascadeModelConfigData: { clientModelConfigs } }
+      expect(parseLocalQuotaSnapshot(response).models).toMatchObject([
         { label: 'empty', remainingPercentage: 0, isExhausted: true },
         { remainingPercentage: 0, isExhausted: true },
-        { remainingPercentage: 1, isExhausted: false },
+        { label: 'Full', remainingPercentage: 1, isExhausted: false },
         { remainingPercentage: 0.145, isExhausted: true },
+        { label: 'Blocked', remainingPercentage: 0.5, isExhausted: true },
+        { label: 'limited', remainingPercentage: undefined, isExhausted: true },
         { remainingPercentage: undefined, isExhausted: false }
       ])
     })
 
-    it('skips invalid labels and checks the resolved label for autocomplete', () => {
-      const status = { quota: { models: [
-        null,
-        { modelId: 'bad', label: 1 },
+    it('skips invalid labels and checks the model ID and resolved label for autocomplete', () => {
+      const clientModelConfigs = [
+        null, 'invalid', { label: false }, { displayName: 42 },
         { modelId: 'flash', displayName: 'Gemini 2.5 Flash' },
-        { modelId: 'other', label: 'Other', displayName: 'Gemini 2.5 Flash' }
-      ] } } as unknown as ConnectUserStatus
-
-      expect(parseLocalQuotaSnapshot(status).models).toMatchObject([
+        { modelId: 'other', label: 'Other', displayName: 'Gemini 2.5 Flash' },
+        { modelId: 'gemini-2.5-pro', label: 'Pro' }
+      ]
+      const response = { cascadeModelConfigData: { clientModelConfigs } }
+      expect(parseLocalQuotaSnapshot(response).models).toMatchObject([
         { label: 'Gemini 2.5 Flash', isAutocompleteOnly: true },
-        { label: 'Other', isAutocompleteOnly: false }
+        { label: 'Other', isAutocompleteOnly: false },
+        { label: 'Pro', isAutocompleteOnly: true }
       ])
     })
 
-    it('should handle zero or negative limit prompt credits', () => {
-      const userStatusZero: ConnectUserStatus = {
-        quota: {
-          promptCredits: {
-            limit: 0,
-            remaining: 0,
-            used: 0
-          }
-        }
-      }
-      const userStatusNegative: ConnectUserStatus = {
-        quota: {
-          promptCredits: {
-            limit: -200,
-            remaining: 150,
-            used: 0
-          }
-        }
-      }
-
-      expect(parseLocalQuotaSnapshot(userStatusZero).promptCredits).toBeUndefined()
-      expect(parseLocalQuotaSnapshot(userStatusNegative).promptCredits).toBeUndefined()
+    it.each([0, -200])('handles a monthly prompt credit limit of %i', monthlyPromptCredits => {
+      const response = { planStatus: { availablePromptCredits: 0, planInfo: { monthlyPromptCredits } } }
+      expect(parseLocalQuotaSnapshot(response).promptCredits).toBeUndefined()
     })
 
     it('parses 150 of 200 prompt credits correctly', () => {
-      const userStatus: ConnectUserStatus = {
-        quota: {
-          promptCredits: {
-            limit: 200,
-            remaining: 150
-          }
-        }
-      }
-      const snapshot = parseLocalQuotaSnapshot(userStatus)
-      expect(snapshot.promptCredits).toEqual({
+      const response = { planStatus: { availablePromptCredits: 150, planInfo: { monthlyPromptCredits: 200 } } }
+      expect(parseLocalQuotaSnapshot(response).promptCredits).toEqual({
         available: 150,
         monthly: 200,
         usedPercentage: 0.25,
         remainingPercentage: 0.75
       })
-    })
-
-    it('should fall back to alternative field names', () => {
-      const userStatus: ConnectUserStatus = {
-        quota: {
-          models: [
-            {
-              modelId: 'test-model',
-              displayName: 'Display Name', // Fallback for label
-              isExhausted: true
-            }
-          ]
-        }
-      }
-
-      const snapshot = parseLocalQuotaSnapshot(userStatus)
-      expect(snapshot.models[0].label).toBe('Display Name')
-      expect(snapshot.models[0].isExhausted).toBe(true)
     })
   })
 })

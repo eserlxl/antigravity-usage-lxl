@@ -209,7 +209,7 @@ describe('quota service', () => {
       expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
       expect(result).toMatchObject({
         method: 'local',
-        models: [{ remainingPercentage: 0.375 }],
+        models: [{ modelId: 'unknown', remainingPercentage: 0.375 }],
         quotaGroups: [
           { buckets: [{ window: 'weekly', remainingPercentage: 43 }, { window: '5h', remainingPercentage: 100 }] },
           { buckets: [{ window: 'weekly', remainingPercentage: 0 }] }
@@ -380,7 +380,7 @@ describe('quota service', () => {
       expect(result.method).toBe('local')
       expect(result.quotaGroups?.[0].buckets[0].remainingPercentage).toBe(43)
       expect(result.promptCredits).toBeUndefined()
-      expect(debug).toHaveBeenCalledWith('connect-client', 'Raw response:', { planStatus })
+      expect(debug).toHaveBeenCalledWith('local-parser', 'Raw response:', { planStatus })
     })
 
     it('uses agy after local fails even without a Google login', async () => {

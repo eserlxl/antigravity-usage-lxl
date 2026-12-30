@@ -10,54 +10,6 @@ import https from 'https'
 import http from 'http'
 import { debug } from '../core/logger.js'
 import type { RetrieveUserQuotaSummaryResponse } from '../google/cloudcode.js'
-import { hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
-
-export interface ConnectUserStatus {
-  // Basic status fields
-  isAuthenticated?: boolean
-  email?: string
-  
-  // Quota information (structure may vary based on actual API)
-  quota?: {
-    promptCredits?: {
-      used?: number
-      limit?: number
-      remaining?: number
-    }
-    models?: Array<{
-      modelId: string
-      displayName?: string
-      label?: string
-      quota?: {
-        remaining?: number
-        limit?: number
-        usedPercentage?: number
-        remainingPercentage?: number
-        resetTime?: string
-        timeUntilResetMs?: number
-      }
-      isExhausted?: boolean
-    }>
-  }
-  
-  // Raw response for debugging
-  raw?: unknown
-}
-
-export interface ConnectModelInfo {
-  modelId: string
-  displayName?: string
-  label?: string
-  quota?: {
-    remaining?: number
-    limit?: number
-    usedPercentage?: number
-    remainingPercentage?: number
-    resetTime?: string
-    timeUntilResetMs?: number
-  }
-  isExhausted?: boolean
-}
 
 export class ConnectClient {
   private baseUrl: string
@@ -76,7 +28,7 @@ export class ConnectClient {
    * Get user status including quota information
    * Uses Connect RPC protocol to communicate with Antigravity language server
    */
-  async getUserStatus(): Promise<ConnectUserStatus> {
+  async getUserStatus(): Promise<unknown> {
     debug('connect-client', 'Fetching user status via Connect RPC')
     
     // Use the correct Connect RPC endpoint
@@ -86,7 +38,7 @@ export class ConnectClient {
       const response = await this.request('POST', endpoint, USER_STATUS_REQUEST)
       
       debug('connect-client', `Got response from ${endpoint}`)
-      return this.parseUserStatus(response)
+      return response
     } catch (err) {
       debug('connect-client', 'Connect RPC call failed', err)
       throw new Error(`Failed to fetch user status: ${err instanceof Error ? err.message : 'Unknown error'}`, { cause: err })
@@ -171,105 +123,5 @@ export class ConnectClient {
       
       req.end()
     })
-  }
-  
-  /**
-   * Parse raw API response into ConnectUserStatus
-   */
-  private parseUserStatus(response: unknown): ConnectUserStatus {
-    debug('connect-client', 'Raw response:', response)
-
-    const data = response as Record<string, unknown>
-    const userStatus = (data?.userStatus === undefined ? data : data.userStatus) as Record<string, unknown>
-    if (typeof userStatus !== 'object' || userStatus === null || Array.isArray(userStatus)) {
-      throw new Error('Invalid user status response')
-    }
-    if (data.isAuthenticated === false || userStatus.isAuthenticated === false) {
-      throw new Error('Local user is not authenticated')
-    }
-
-    const status: ConnectUserStatus = { raw: response }
-    
-    // Extract email from userStatus
-    if ('email' in userStatus && typeof userStatus.email === 'string') {
-      status.email = userStatus.email
-    }
-    
-    // Extract authentication status
-    if ('isAuthenticated' in userStatus) {
-      status.isAuthenticated = Boolean(userStatus.isAuthenticated)
-    }
-    
-    // Extract quota from the nested structure
-    status.quota = this.extractQuota(userStatus)
-    
-    return status
-  }
-  
-  /**
-   * Extract quota information from response
-   */
-  private extractQuota(data: Record<string, unknown>): ConnectUserStatus['quota'] {
-    const quota: ConnectUserStatus['quota'] = {}
-    
-    // Extract prompt credits from planStatus structure
-    const planStatus = data.planStatus as Record<string, unknown> | undefined
-    if (planStatus) {
-      const available = planStatus.availablePromptCredits
-      const planInfo = planStatus.planInfo as Record<string, unknown> | undefined
-      const monthly = planInfo?.monthlyPromptCredits
-      
-      if (typeof available === 'number' && typeof monthly === 'number') {
-        const used = monthly - available
-        quota.promptCredits = {
-          used,
-          limit: monthly,
-          remaining: available
-        }
-      }
-    }
-    
-    // Extract models from cascadeModelConfigData
-    const cascadeData = data.cascadeModelConfigData as Record<string, unknown> | undefined
-    const clientModelConfigs = cascadeData?.clientModelConfigs
-    
-    if (Array.isArray(clientModelConfigs)) {
-      quota.models = clientModelConfigs.map(this.parseModel.bind(this)).filter(model => model !== undefined)
-    }
-    
-    return quota
-  }
-  
-  /**
-   * Parse a single model from the response
-   */
-  private parseModel(model: unknown): ConnectModelInfo | undefined {
-    if (!hasValidModelLabel(model)) return undefined
-    
-    // Extract model ID from modelOrAlias structure
-    const modelOrAlias = model.modelOrAlias as Record<string, unknown> | undefined
-    const id = modelOrAlias?.model ?? model.modelId
-    const modelId = typeof id === 'string' ? id : 'unknown'
-    const label = model.label || model.displayName || modelId
-    
-    // Extract quota info
-    const quotaInfo = model.quotaInfo as Record<string, unknown> | undefined
-    const resetTime = typeof quotaInfo?.resetTime === 'string' ? quotaInfo.resetTime : undefined
-    const remainingFraction = modelFraction(quotaInfo?.remainingFraction, resetTime)
-
-    return {
-      modelId,
-      displayName: model.displayName || label,
-      label,
-      quota: {
-        remaining: undefined,
-        limit: undefined,
-        usedPercentage: remainingFraction !== undefined ? (1 - remainingFraction) : undefined,
-        remainingPercentage: remainingFraction,
-        resetTime,
-        timeUntilResetMs: timeUntilResetMs(resetTime),
-      },
-      isExhausted: remainingFraction === 0 || quotaInfo?.isExhausted === true || model.isExhausted === true
-    }
   }
 }
