@@ -22,7 +22,15 @@ export async function fetchQuotaAgy(timeout = 15_000): Promise<QuotaSnapshot> {
   // agy ignores SIGTERM, the default timeout signal.
   const usage = execFileAsync('agy', ['usage', '--json'], { timeout, killSignal: 'SIGKILL' })
   usage.child.stdin?.end()
-  const { stdout } = await usage
+  let stdout: string
+  try {
+    stdout = (await usage).stdout
+  } catch (err) {
+    if ((err as { killed?: boolean }).killed) {
+      throw new Error(`timed out after ${timeout / 1000} seconds`, { cause: err })
+    }
+    throw err
+  }
 
   const response = JSON.parse(stdout)
   const groups: AgyGroup[] = response?.command?.data?.groups

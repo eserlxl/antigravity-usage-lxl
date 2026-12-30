@@ -476,8 +476,23 @@ exec /bin/sleep 3`)
 
       const pid = Number(readFileSync(join(homedir(), 'agy.pid'), 'utf8'))
       expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
-      expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.objectContaining({ signal: 'SIGKILL' }))
+      expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.objectContaining({
+        cause: expect.objectContaining({ signal: 'SIGKILL' })
+      }))
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/\n +agy: timed out after 0\.5 seconds$/)
+      )
       expect(result.method).toBe('google')
+    })
+
+    it('reports a timeout when agy hangs in agy mode', async () => {
+      fakeAgy("trap '' TERM\nexec /bin/sleep 3")
+
+      await expect(fetchQuota('agy')).rejects.toThrow(/`agy usage --json` failed: timed out after 0\.5 seconds/)
+      expect(debug).toHaveBeenCalledWith('service', 'agy method failed', expect.objectContaining({
+        cause: expect.objectContaining({ signal: 'SIGKILL' })
+      }))
+      expect(cloudCodeModule.CloudCodeClient).not.toHaveBeenCalled()
     })
 
     it('suggests all three methods if local and agy fail without a Google login', async () => {

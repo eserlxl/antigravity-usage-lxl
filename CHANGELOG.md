@@ -18,6 +18,7 @@
 - Google quota still appears with a warning when the project ID cannot be saved.
 - `accounts current` says when the credentials of the active account are missing and what to run.
 - When input closes at a prompt, `login --manual` reports that no redirect URL was received and `accounts remove` cancels the removal.
+- When `agy` hangs, `auto` and `quota -m agy` say that it timed out after 15 seconds.
 
 ## 0.4.1
 
