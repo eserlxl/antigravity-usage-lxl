@@ -2,6 +2,24 @@
 
 How to install, update and remove `antigravity-usage`, and where it stores its files. Back to the [README](../README.md).
 
+## Arch Linux
+
+```bash
+yay -S antigravity-usage-lxl
+```
+
+The [AUR package](https://aur.archlinux.org/packages/antigravity-usage-lxl) installs the command as
+`/usr/bin/antigravity-usage`, and `yay` updates it. If you installed with `install.sh` before, remove that copy, or its
+command in `~/.local/bin` can hide the packaged one. Your accounts stay.
+
+```bash
+npm uninstall -g --prefix ~/.local antigravity-usage-lxl
+```
+
+Then delete `~/.local/share/antigravity-usage`. To remove the package, run `yay -Rs antigravity-usage-lxl`.
+
+The sections below are for the installation with `install.sh`.
+
 ## Install
 
 You need Node.js 20.19+, 22.13+ or 24+, npm and git.

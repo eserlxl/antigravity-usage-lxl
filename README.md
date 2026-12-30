@@ -30,9 +30,12 @@ You need no extra login if the Antigravity IDE or the Antigravity CLI (`agy`) ca
 
 ## Install
 
-You need Node.js 20.19+, 22.13+ or 24+, npm and git. `install.sh` builds and checks a copy of the clone
+On Arch Linux, install [antigravity-usage-lxl](https://aur.archlinux.org/packages/antigravity-usage-lxl) from the AUR:
+`yay -S antigravity-usage-lxl`.
+
+For the clone above you need Node.js 20.19+, 22.13+ or 24+, npm and git. `install.sh` builds and checks a copy of the clone
 before linking `antigravity-usage` into `~/.local/bin`. Run it again to update. See [Installation](docs/installation.md)
-for updating from an older version and for uninstalling.
+for changing to the AUR package, updating from an older version and uninstalling.
 
 ## Everyday use
 
