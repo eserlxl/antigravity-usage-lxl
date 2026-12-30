@@ -6,6 +6,7 @@
 - The account tables show long addresses whole, on a second line where needed.
 - `auto` tries `agy` when the IDE returns only prompt credits and no model or group figures.
 - `quota -m google` no longer prints `Prompt credits: 0 / 0` with an empty table for an account without credits.
+- When Google denies permission (HTTP 403), the message says so instead of asking for a new login.
 
 ## 0.4.1
 

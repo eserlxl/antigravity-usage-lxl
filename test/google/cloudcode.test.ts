@@ -48,6 +48,24 @@ describe('CloudCodeClient', () => {
     expect(timeout).toHaveBeenCalledWith(15_000)
   })
 
+  it('advises logging in for a 401', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response('unauthorized', { status: 401 }))
+
+    await expect(client.loadCodeAssist()).rejects.toMatchObject({
+      name: 'AuthenticationError', message: expect.stringContaining('antigravity-usage login')
+    })
+  })
+
+  it('reports a 403 as a permission denial', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response('forbidden', { status: 403 }))
+
+    const error = await client.loadCodeAssist().catch((err: unknown) => err)
+    expect(error).toMatchObject({
+      name: 'APIError', statusCode: 403, message: expect.stringMatching(/Google denied permission for this account/i)
+    })
+    expect((error as Error).message).not.toMatch(/login/i)
+  })
+
   it.each([
     ['12', 12_000],
     ['Thu, 01 Jan 2026 00:00:03 GMT', 3000],

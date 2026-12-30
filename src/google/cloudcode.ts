@@ -131,6 +131,9 @@ export class CloudCodeClient {
       if (response.status === 401 || response.status === 403) {
         const errorBody = await response.text()
         debug('cloudcode', `Auth error body: ${errorBody}`)
+        if (response.status === 403) {
+          throw new APIError('Google denied permission for this account.', 403)
+        }
         throw new AuthenticationError('Authentication failed. Please run: antigravity-usage login')
       }
       
