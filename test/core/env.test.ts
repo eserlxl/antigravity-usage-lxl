@@ -2,7 +2,8 @@
  * Tests for environment utilities
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getPlatform, getConfigDir, getTokensPath, getAccountsDir, getAccountDir } from '../../src/core/env.js'
 
@@ -14,6 +15,17 @@ describe('getPlatform', () => {
 })
 
 describe('getConfigDir', () => {
+  it.runIf(process.platform === 'linux')('uses XDG_CONFIG_HOME when set', () => {
+    const configHome = join(homedir(), 'custom-config')
+    vi.stubEnv('XDG_CONFIG_HOME', configHome)
+    expect(getConfigDir()).toBe(join(configHome, 'antigravity-usage'))
+  })
+
+  it.runIf(process.platform === 'linux')('uses ~/.config when XDG_CONFIG_HOME is empty', () => {
+    vi.stubEnv('XDG_CONFIG_HOME', '')
+    expect(getConfigDir()).toBe(join(homedir(), '.config', 'antigravity-usage'))
+  })
+
   it('should return a non-empty path', () => {
     const configDir = getConfigDir()
     expect(configDir).toBeTruthy()

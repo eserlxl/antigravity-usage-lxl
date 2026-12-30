@@ -78,11 +78,16 @@ user      9999  0.0  0.0   1111   222 ?        S    10:02   0:00 grep antigravit
     })
 
     it('puts a time limit on every command', async () => {
+      vi.stubEnv('ANTIGRAVITY_DISABLE_DAEMON_DISCOVERY', 'false')
+      vi.stubEnv('ANTIGRAVITY_DAEMON_DIR', homedir())
+      writeFileSync(join(homedir(), 'hub_test.json'), JSON.stringify({ pid: 123 }))
       vi.mocked(child_process.exec).mockImplementation(((_: string, ...rest: any[]) => rest.at(-1)(null, { stdout: '' })) as any)
 
       await detectAntigravityProcesses()
 
-      expect(child_process.exec).toHaveBeenCalled()
+      expect(vi.mocked(child_process.exec).mock.calls.map(([command]) => command)).toEqual([
+        'pgrep -fi "agy|antigravity|language[-_]server"', 'ps aux'
+      ])
       for (const [, options] of vi.mocked(child_process.exec).mock.calls) expect(options).toMatchObject({ timeout: 5000, killSignal: 'SIGKILL' })
     })
 

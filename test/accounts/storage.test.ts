@@ -375,7 +375,9 @@ describe('accounts/storage', () => {
     })
 
     it('rejects non-finite prompt credits', () => {
-      const record = JSON.stringify({ cachedAt, ttl: 300, data: { ...data, promptCredits: credits } })
+      const record = JSON.stringify({ version: 1, cachedAt, ttl: 300, data: { ...data, promptCredits: credits } })
+      writeFileSync(join(getAccountDir(email), 'cache.json'), record)
+      expect(loadAccountCache(email)).toEqual({ cachedAt, ttl: 300, data: { ...data, promptCredits: credits } })
       writeFileSync(join(getAccountDir(email), 'cache.json'), record.replace('"available":80', '"available":1e309'))
       expect(loadAccountCache(email)).toBeNull()
     })
