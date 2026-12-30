@@ -3,12 +3,12 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getAccountManager, loadAccountCache, loadAccountMetadata, saveAccountMetadata, saveCache, setActiveAccountEmail
+  getAccountManager, loadAccountCache, loadAccountMetadata, saveAccountMetadata, saveAccountTokens, saveCache,
+  setActiveAccountEmail
 } from '../../src/accounts/index.js'
 import { quotaCommand } from '../../src/commands/quota.js'
 import { getAccountDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
 import type { LoadCodeAssistResponse } from '../../src/google/cloudcode.js'
-import { saveTokens } from '../../src/google/storage.js'
 import { resetTokenManager } from '../../src/google/token-manager.js'
 import { detectAntigravityProcesses } from '../../src/local/index.js'
 import { fetchQuotaAgy } from '../../src/quota/agy.js'
@@ -71,7 +71,8 @@ describe('quota --json with a saved Google account', () => {
       Response.json(url.endsWith(':fetchAvailableModels') ? fixture.fetchAvailableModels : {})
     ))
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    saveTokens(tokens)
+    saveAccountTokens(email, tokens)
+    setActiveAccountEmail(email)
     saveAccountMetadata(email, { email, addedAt: past, lastUsed: past })
   })
 
@@ -152,7 +153,7 @@ describe('quota --json with a saved Google account', () => {
   })
 
   it('keeps the Google login and cache key together if another terminal switches accounts', async () => {
-    saveTokens({ ...tokens, email: other, accessToken: 'other-access' })
+    saveAccountTokens(other, { ...tokens, email: other, accessToken: 'other-access' })
     const active = vi.spyOn(getAccountManager(), 'getActiveEmail').mockImplementationOnce(() => {
       setActiveAccountEmail(other)
       return email
@@ -169,7 +170,7 @@ describe('quota --json with a saved Google account', () => {
 
   it('uses the legacy login when there is no active account', async () => {
     setActiveAccountEmail(null)
-    saveTokens({ ...tokens, email: undefined, accessToken: 'legacy-access' })
+    writeFileSync(getTokensPath(), JSON.stringify({ ...tokens, email: undefined, accessToken: 'legacy-access' }))
 
     await quotaCommand({ json: true })
 
@@ -180,7 +181,7 @@ describe('quota --json with a saved Google account', () => {
   it('keeps a concurrent refresh when saving the project and uses it for the remaining requests', async () => {
     const newer = { ...tokens, accessToken: 'new-access', refreshToken: 'rotated' }
     vi.mocked(fetch).mockImplementationOnce(async () => {
-      saveTokens(newer)
+      saveAccountTokens(email, newer)
       return Response.json({ cloudaicompanionProject: 'project' })
     })
 
@@ -204,7 +205,7 @@ describe('quota --json with a saved Google account', () => {
     ['write', writeFileSync, 'ENOSPC'],
     ['rename', renameSync, 'EIO']
   ] as const)('keeps the original login and cleans up after a failed refresh %s', async (_, operation, code) => {
-    saveTokens({ ...tokens, expiresAt: 0 })
+    saveAccountTokens(email, { ...tokens, expiresAt: 0 })
     const dir = getAccountDir(email)
     const path = join(dir, 'tokens.json')
     const original = readFileSync(path)
@@ -293,7 +294,7 @@ describe('quota --json with a saved Google account', () => {
   it.each([
     [email, 200], [email, 403], [null, 200], [null, 403]
   ] as const)('leaves config intact for --account with active %s and HTTP %i', async (activeAccount, status) => {
-    saveTokens({ ...tokens, email: other, accessToken: 'other-access' })
+    saveAccountTokens(other, { ...tokens, email: other, accessToken: 'other-access' })
     saveAccountMetadata(other, { email: other, addedAt: past, lastUsed: past })
     const config = JSON.stringify({ activeAccount })
     writeFileSync(getGlobalConfigPath(), config)
@@ -321,7 +322,7 @@ describe('quota --json with a saved Google account', () => {
 
   it('queries --all four at a time and keeps account order when the first request finishes late', async () => {
     for (const address of ['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com']) {
-      saveTokens({ ...tokens, email: address, accessToken: `access-${address}` })
+      saveAccountTokens(address, { ...tokens, email: address, accessToken: `access-${address}` })
     }
     const emails = getAccountManager().getAccountEmails()
     const config = '{"activeAccount":null}'

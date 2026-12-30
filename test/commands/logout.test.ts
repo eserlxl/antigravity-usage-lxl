@@ -1,11 +1,11 @@
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getAccountManager } from '../../src/accounts/manager.js'
 import * as storage from '../../src/accounts/storage.js'
 import { removeAccountCommand } from '../../src/commands/accounts.js'
 import { logoutCommand } from '../../src/commands/logout.js'
-import { getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
-import { loadLegacyTokens, loadTokens, saveTokens } from '../../src/google/storage.js'
+import { getConfigDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
+import { loadLegacyTokens } from '../../src/google/storage.js'
 import { getTokenManager, resetTokenManager } from '../../src/google/token-manager.js'
 
 vi.mock(import('node:fs'), async importOriginal => {
@@ -34,13 +34,15 @@ describe('logout', () => {
   })
 
   it.each([false, true])('removes a legacy-only login with all=%s', all => {
-    saveTokens(tokens)
+    mkdirSync(getConfigDir(), { recursive: true })
+    writeFileSync(getTokensPath(), JSON.stringify(tokens))
     expect(getTokenManager().isLoggedIn()).toBe(true)
 
     logoutCommand({ all })
 
     expect(existsSync(getTokensPath())).toBe(false)
-    expect(loadTokens()).toBeNull()
+    expect(loadLegacyTokens()).toBeNull()
+    expect(getTokenManager().isLoggedIn()).toBe(false)
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Logged out'))
     expect(process.exitCode).toBe(exitCode)
   })
@@ -48,7 +50,7 @@ describe('logout', () => {
   it('removes both account directories and an independent legacy login with --all', () => {
     manager.addAccount({ ...tokens, email }, email)
     manager.addAccount({ ...tokens, email: other }, other)
-    saveTokens(tokens)
+    writeFileSync(getTokensPath(), JSON.stringify(tokens))
 
     logoutCommand({ all: true })
 
@@ -68,13 +70,14 @@ describe('logout', () => {
 
     expect(manager.hasAccount(email)).toBe(false)
     expect(existsSync(getTokensPath())).toBe(false)
-    expect(loadTokens()).toBeNull()
+    expect(loadLegacyTokens()).toBeNull()
     expect(getTokenManager().getEmail()).toBeUndefined()
     expect(process.exitCode).toBe(exitCode)
   })
 
   it('leaves the legacy login alone for an unknown account', () => {
-    saveTokens(tokens)
+    mkdirSync(getConfigDir(), { recursive: true })
+    writeFileSync(getTokensPath(), JSON.stringify(tokens))
     logoutCommand({}, other)
     expect(loadLegacyTokens()).toEqual(tokens)
   })
@@ -83,7 +86,7 @@ describe('logout', () => {
     manager.addAccount({ ...tokens, email: other }, other)
     manager.addAccount({ ...tokens, email }, email)
     storage.deleteAccount(email)
-    if (legacy) saveTokens(tokens)
+    if (legacy) writeFileSync(getTokensPath(), JSON.stringify(tokens))
 
     logoutCommand({})
 
@@ -120,7 +123,8 @@ describe('logout', () => {
   })
 
   it.each([false, true])('reports a failed legacy deletion with all=%s', all => {
-    saveTokens(tokens)
+    mkdirSync(getConfigDir(), { recursive: true })
+    writeFileSync(getTokensPath(), JSON.stringify(tokens))
     vi.mocked(unlinkSync).mockImplementationOnce(() => { throw new Error('denied') })
 
     logoutCommand({ all })
@@ -161,7 +165,7 @@ describe('logout', () => {
   it.each(['logout', 'logout email', 'logout --all', 'accounts remove'])('reports a failed removal with %s', command => {
     manager.addAccount({ ...tokens, email: other }, other)
     manager.addAccount({ ...tokens, email }, email)
-    saveTokens(tokens)
+    writeFileSync(getTokensPath(), JSON.stringify(tokens))
     const remove = storage.deleteAccount
     vi.spyOn(storage, 'deleteAccount').mockImplementation(address => address !== email && remove(address))
 

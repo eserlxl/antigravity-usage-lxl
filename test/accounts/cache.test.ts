@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { saveCache, loadCache, invalidateCache } from '../../src/accounts/cache.js'
+import { saveCache, loadCache } from '../../src/accounts/cache.js'
 import { ensureAccountDir, saveAccountCache } from '../../src/accounts/storage.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
 
@@ -77,12 +77,5 @@ describe('accounts/cache', () => {
     vi.setSystemTime(now + 1000)
     saveCache(testEmail, { ...snapshot, models: [{ ...snapshot.models[0], resetTime }] })
     expect(loadCache(testEmail)?.valid).toBe(false)
-  })
-
-  it('deletes the cached snapshot on invalidation', () => {
-    saveCache(testEmail, snapshot)
-    expect(loadCache(testEmail)).not.toBeNull()
-    invalidateCache(testEmail)
-    expect(loadCache(testEmail)).toBeNull()
   })
 })

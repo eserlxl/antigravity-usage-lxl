@@ -1,81 +1,15 @@
 /**
- * Token storage - file-based implementation
- * 
- * This module provides backward-compatible token storage.
- * It routes to the active account in the new multi-account structure.
+ * Legacy token loading and storage path info
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { getTokensPath, getConfigDir, getAccountsDir } from '../core/env.js'
-import { writeJsonAtomic } from '../core/files.js'
 import { debug } from '../core/logger.js'
 import { maskEmail } from '../core/mask.js'
-import { 
-  getActiveAccountEmail,
-  setActiveAccountEmail
-} from '../accounts/config.js'
-import {
-  saveAccountTokens,
-  loadAccountTokens,
-  parseStoredTokens,
-  deleteLegacyTokens,
-  deleteAccount,
-  accountExists
-} from '../accounts/storage.js'
+import { getActiveAccountEmail } from '../accounts/config.js'
+import { parseStoredTokens, accountExists } from '../accounts/storage.js'
 import type { StoredTokens } from '../quota/types.js'
-
-/**
- * Save tokens to disk
- * Routes to active account in multi-account structure
- */
-export function saveTokens(tokens: StoredTokens): void {
-  const email = tokens.email
-  
-  if (!email) {
-    // Fallback to legacy storage if no email
-    const path = getTokensPath()
-    const dir = dirname(path)
-    
-    debug('storage', `Saving tokens to legacy path ${path}`)
-    
-    if (!existsSync(dir)) {
-      mkdirSync(dir, { recursive: true })
-    }
-    
-    writeJsonAtomic(path, tokens, 0o600)
-    return
-  }
-  
-  // Use multi-account storage
-  debug('storage', `Saving tokens for account ${email}`)
-  saveAccountTokens(email, tokens)
-  
-  // Set as active if no active account
-  if (!getActiveAccountEmail()) {
-    setActiveAccountEmail(email)
-  }
-  deleteLegacyTokens(tokens)
-}
-
-/**
- * Load tokens from disk
- * First tries active account, then falls back to legacy path
- */
-export function loadTokens(): StoredTokens | null {
-  // Try active account first
-  const activeEmail = getActiveAccountEmail()
-  
-  if (activeEmail) {
-    const tokens = loadAccountTokens(activeEmail)
-    if (tokens) {
-      debug('storage', `Loaded tokens for active account ${activeEmail}`)
-      return tokens
-    }
-  }
-  
-  return loadLegacyTokens()
-}
 
 export function loadLegacyTokens(): StoredTokens | null {
   const legacyPath = getTokensPath()
@@ -96,40 +30,6 @@ export function loadLegacyTokens(): StoredTokens | null {
     debug('storage', 'Failed to parse tokens file', err)
     return null
   }
-}
-
-/**
- * Delete stored tokens
- * Removes active account in multi-account structure
- */
-export function deleteTokens(): boolean {
-  const activeEmail = getActiveAccountEmail()
-  
-  if (activeEmail && accountExists(activeEmail)) {
-    debug('storage', `Deleting account ${activeEmail}`)
-    return deleteAccount(activeEmail)
-  }
-  
-  try {
-    return deleteLegacyTokens()
-  } catch (err) {
-    debug('storage', 'Failed to delete tokens', err)
-    return false
-  }
-}
-
-/**
- * Check if tokens exist
- */
-export function hasTokens(): boolean {
-  // Check active account
-  const activeEmail = getActiveAccountEmail()
-  if (activeEmail && accountExists(activeEmail)) {
-    return true
-  }
-  
-  // Fallback to legacy
-  return existsSync(getTokensPath())
 }
 
 /**

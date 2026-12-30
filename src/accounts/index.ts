@@ -18,7 +18,6 @@ export {
   updateLastUsed,
   saveAccountCache,
   loadAccountCache,
-  deleteAccountCache,
   deleteAccount
 } from './storage.js'
 
@@ -34,8 +33,7 @@ export {
 // Cache operations
 export {
   saveCache,
-  loadCache,
-  invalidateCache
+  loadCache
 } from './cache.js'
 
 // Manager

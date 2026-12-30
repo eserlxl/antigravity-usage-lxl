@@ -2,7 +2,7 @@
  * Cache management for quota data
  */
 
-import { loadAccountCache, saveAccountCache, deleteAccountCache } from './storage.js'
+import { loadAccountCache, saveAccountCache } from './storage.js'
 import { getCacheTTL } from './config.js'
 import { debug } from '../core/logger.js'
 import type { QuotaSnapshot } from '../quota/types.js'
@@ -50,12 +50,4 @@ export function saveCache(email: string, data: QuotaSnapshot): void {
   
   saveAccountCache(email, cache)
   debug('cache', `Cached quota for ${email}, TTL: ${ttl}s`)
-}
-
-/**
- * Invalidate cache for an account
- */
-export function invalidateCache(email: string): void {
-  deleteAccountCache(email)
-  debug('cache', `Invalidated cache for ${email}`)
 }

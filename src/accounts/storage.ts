@@ -310,23 +310,6 @@ export function loadAccountCache(email: string): CachedQuota | null {
   }
 }
 
-/**
- * Delete cache for an account
- */
-export function deleteAccountCache(email: string): void {
-  migrateAccountDirs()
-  const path = join(getAccountDir(email), 'cache.json')
-  
-  if (existsSync(path)) {
-    try {
-      rmSync(path)
-      debug('accounts-storage', `Deleted cache for ${email}`)
-    } catch (err) {
-      debug('accounts-storage', `Failed to delete cache for ${email}`, err)
-    }
-  }
-}
-
 // ============================================================
 // Account deletion
 // ============================================================
