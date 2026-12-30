@@ -152,6 +152,49 @@ describe('quota --json with a saved Google account', () => {
     expect(loadAccountMetadata(email)?.lastUsed).toBe(past)
   })
 
+  it('keeps saved figures and warns on stderr when Google returns only credits after a fault', async () => {
+    const saved: QuotaSnapshot = { email, method: 'google', timestamp: past, models: expectedModels }
+    saveCache(email, saved)
+    const stderr = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(fetch).mockImplementation(async url =>
+      String(url).endsWith(':loadCodeAssist') ? Response.json(fixture.loadCodeAssist) : new Response(null, { status: 503 })
+    )
+
+    await quotaCommand({ all: true, json: true, refresh: true })
+
+    expect(stderr).toHaveBeenCalledOnce()
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Google returned only the prompt credits: Server error: 503'))
+    expect(stderr.mock.calls[0][0]).not.toContain(email)
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([
+      { email, isActive: true, status: 'success', snapshot: { promptCredits: { available: 150, monthly: 200 }, models: [] } }
+    ])
+    expect(loadAccountCache(email)?.data).toEqual(saved)
+
+    vi.mocked(console.log).mockClear()
+    vi.mocked(fetch).mockClear()
+    await quotaCommand({ all: true, json: true })
+
+    expect(fetch).not.toHaveBeenCalled()
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([
+      { email, status: 'cached', snapshot: saved }
+    ])
+  })
+
+  it('caches a credits-only account when no figures are saved', async () => {
+    const stderr = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(fetch).mockImplementation(async url =>
+      String(url).endsWith(':loadCodeAssist') ? Response.json(fixture.loadCodeAssist) : Response.json({})
+    )
+
+    await quotaCommand({ method: 'google', json: true })
+
+    expect(stderr).not.toHaveBeenCalled()
+    expect(loadAccountCache(email)?.data).toMatchObject({
+      method: 'google', email, promptCredits: { available: 150, monthly: 200 }, models: []
+    })
+  })
+
   it('keeps the Google login and cache key together if another terminal switches accounts', async () => {
     saveAccountTokens(other, { ...tokens, email: other, accessToken: 'other-access' })
     const active = vi.spyOn(getAccountManager(), 'getActiveEmail').mockImplementationOnce(() => {

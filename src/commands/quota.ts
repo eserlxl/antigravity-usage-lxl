@@ -4,6 +4,7 @@
 
 import { fetchQuota, type QuotaMethod } from '../quota/service.js'
 import type { QuotaSnapshot } from '../quota/types.js'
+import { hasQuotaFigures } from '../quota/values.js'
 import { printQuotaTable, printQuotaJson } from '../quota/format.js'
 import { getTokenManager, getTokenManagerForAccount } from '../google/token-manager.js'
 import { accountExists, getAccountManager, saveCache, loadCache, updateLastUsed } from '../accounts/index.js'
@@ -37,6 +38,9 @@ function cacheQuota(email: string | null | undefined, snapshot: QuotaSnapshot): 
   try {
     if (snapshot.method !== 'google' && !accountExists(email)) return
     updateLastUsed(email)
+    // A fault at Google can leave only the credits; they must not replace saved figures.
+    const saved = hasQuotaFigures(snapshot) ? undefined : loadCache(email)?.snapshot
+    if (saved && hasQuotaFigures(saved)) return
     saveCache(email, snapshot)
   } catch (err) {
     warn(`Could not update quota cache for ${email}: ${err instanceof Error ? err.message : 'Unknown error'}`)

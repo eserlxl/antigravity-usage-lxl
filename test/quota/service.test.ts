@@ -117,6 +117,7 @@ describe('quota service', () => {
 
       expect(google.retrieveUserQuotaSummary).toHaveBeenCalledBefore(modelsSettled)
       expect(result.quotaGroups?.[0].buckets[0].remainingPercentage).toBe(43)
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('keeps zero available credits when both Google quota requests fail', async () => {
@@ -125,6 +126,26 @@ describe('quota service', () => {
       google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
 
       await expect(fetchQuota('google')).resolves.toMatchObject({ promptCredits: { available: 0, monthly: 100 } })
+      expect(warn).toHaveBeenCalledExactlyOnceWith('Google returned only the prompt credits: Models unavailable')
+      expect(vi.mocked(warn).mock.calls[0][0]).not.toContain('test@example.com')
+    })
+
+    it('warns with the summary error when models have no figures and only credits remain', async () => {
+      google.loadCodeAssist.mockResolvedValueOnce({ planInfo: { monthlyPromptCredits: 200 }, availablePromptCredits: 150 })
+      google.fetchAvailableModels.mockResolvedValueOnce({ models: { gemini: { quotaInfo: {} } } })
+      google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Server error: 503'))
+
+      await expect(fetchQuota('google')).resolves.toMatchObject({ promptCredits: { available: 150, monthly: 200 } })
+      expect(warn).toHaveBeenCalledExactlyOnceWith('Google returned only the prompt credits: Server error: 503')
+    })
+
+    it('does not warn when Google returns only prompt credits without a failed request', async () => {
+      google.loadCodeAssist.mockResolvedValueOnce({ planInfo: { monthlyPromptCredits: 200 }, availablePromptCredits: 150 })
+      google.fetchAvailableModels.mockResolvedValueOnce({})
+      google.retrieveUserQuotaSummary.mockResolvedValueOnce({ groups: [] })
+
+      await expect(fetchQuota('google')).resolves.toMatchObject({ promptCredits: { available: 150, monthly: 200 } })
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('rethrows the first Google error when both requests fail without credits', async () => {
@@ -133,6 +154,7 @@ describe('quota service', () => {
       google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
 
       await expect(fetchQuota('google')).rejects.toBe(failure)
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('rethrows the Google summary error when the models have no figures', async () => {
@@ -141,6 +163,7 @@ describe('quota service', () => {
       google.retrieveUserQuotaSummary.mockRejectedValueOnce(failure)
 
       await expect(fetchQuota('google')).rejects.toBe(failure)
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('accepts a model that is reported as exhausted without a fraction', async () => {
@@ -148,6 +171,7 @@ describe('quota service', () => {
       google.retrieveUserQuotaSummary.mockRejectedValueOnce(new Error('Summary unavailable'))
 
       await expect(fetchQuota('google')).resolves.toMatchObject({ models: [{ isExhausted: true }] })
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('dates Google figures before the requests, because a limit can reset during them', async () => {

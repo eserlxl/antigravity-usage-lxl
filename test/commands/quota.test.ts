@@ -18,7 +18,10 @@ describe('quota --json', () => {
   const email = 'test@example.com'
   const other = 'other@example.com'
   const tokens = { accessToken: 'test', refreshToken: '', expiresAt: Date.now() + 3_600_000 }
-  const snapshot: QuotaSnapshot = { email, method: 'google', timestamp: '2026-01-01T00:00:00Z', models: [] }
+  const snapshot: QuotaSnapshot = {
+    email, method: 'google', timestamp: '2026-01-01T00:00:00Z',
+    models: [{ label: 'Gemini', modelId: 'gemini', remainingPercentage: 0.7, isExhausted: false }]
+  }
 
   beforeEach(() => {
     getAccountManager().addAccount({ ...tokens, email }, email)
@@ -200,5 +203,46 @@ describe('quota --json', () => {
       { email: other, isActive: true, status: 'error', error: 'offline' }
     ]))
     expect(process.exitCode).toBe(exitCode)
+  })
+
+  const credits = { available: 100, monthly: 200, usedPercentage: 0.5, remainingPercentage: 0.5 }
+  const creditsOnly: QuotaSnapshot = {
+    email, method: 'google', timestamp: '2026-01-02T00:00:00Z', promptCredits: credits, models: []
+  }
+
+  it.each<[string, QuotaSnapshot]>([
+    ['a model figure', snapshot],
+    ['an exhausted model', {
+      email, method: 'google', timestamp: snapshot.timestamp,
+      models: [{ label: 'Claude', modelId: 'claude', isExhausted: true }]
+    }],
+    ['a group bucket', {
+      email, method: 'google', timestamp: snapshot.timestamp, models: [],
+      quotaGroups: [{
+        displayName: 'Gemini Models',
+        buckets: [{ bucketId: 'gemini-5h', displayName: '5h', window: '5h', remainingPercentage: 70 }]
+      }]
+    }]
+  ])('keeps saved %s when a fresh snapshot has only prompt credits', async (_, saved) => {
+    storage.saveAccountCache(email, { cachedAt: snapshot.timestamp, ttl: 0, data: saved })
+    vi.mocked(fetchQuota).mockResolvedValueOnce(creditsOnly)
+
+    await quotaCommand({ json: true })
+
+    expect(output()).toEqual(creditsOnly)
+    expect(storage.loadAccountCache(email)?.data).toEqual(saved)
+  })
+
+  it('updates the cache of a credits-only account when no saved figures exist', async () => {
+    storage.saveAccountCache(email, {
+      cachedAt: snapshot.timestamp, ttl: 300,
+      data: { ...creditsOnly, promptCredits: { available: 150, monthly: 200, usedPercentage: 0.25, remainingPercentage: 0.75 } }
+    })
+    vi.mocked(fetchQuota).mockResolvedValueOnce(creditsOnly)
+
+    await quotaCommand({ json: true })
+
+    expect(output()).toEqual(creditsOnly)
+    expect(storage.loadAccountCache(email)?.data).toEqual(creditsOnly)
   })
 })

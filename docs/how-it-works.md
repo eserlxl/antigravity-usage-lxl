@@ -41,8 +41,9 @@ which include the Gemini limits.
 ## Caching
 
 Google results and IDE figures are cached for the added account that they belong to. `agy` does not name its account,
-so its figures are not cached. Single-account quota queries always fetch fresh data and can update the cache. The
-account list shows prompt credits only from a fresh cache.
+so its figures are not cached. Single-account quota queries always fetch fresh data and can update the cache. A
+response with only prompt credits does not overwrite saved model or group figures. The account list shows prompt
+credits only from a fresh cache.
 
 `quota --all` uses each account's fresh snapshot without contacting Google. A snapshot becomes stale when its
 saved lifetime expires (five minutes by default) or at the first model or group bucket reset after the figures were read,

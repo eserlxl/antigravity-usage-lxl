@@ -22,19 +22,13 @@ import {
 } from '../core/errors.js'
 import { fetchQuotaAgy } from './agy.js'
 import type { QuotaSnapshot } from './types.js'
+import { hasQuotaFigures } from './values.js'
 
 export type QuotaMethod = QuotaSnapshot['method'] | 'auto'
 
 function requireQuota(snapshot: QuotaSnapshot, failure?: unknown): QuotaSnapshot {
-  const { method, quotaGroups, models, promptCredits } = snapshot
-  if (
-    (method === 'google' && promptCredits) ||
-    quotaGroups?.some(group => group.buckets.length > 0) ||
-    models.some(model => Number.isFinite(model.remainingPercentage) || model.isExhausted === true)
-  ) {
-    return snapshot
-  }
-  throw failure ?? new Error(`No quota data returned by ${method}`)
+  if ((snapshot.method === 'google' && snapshot.promptCredits) || hasQuotaFigures(snapshot)) return snapshot
+  throw failure ?? new Error(`No quota data returned by ${snapshot.method}`)
 }
 
 /** Account files are read only when Google is asked, so a damaged one cannot stop the IDE or agy. */
@@ -129,7 +123,12 @@ async function fetchQuotaGoogle(tokenManager: TokenManager): Promise<QuotaSnapsh
     email,
     summary.status === 'fulfilled' ? summary.value : undefined
   )
-  return requireQuota({ ...snapshot, timestamp }, results.find(result => result.status === 'rejected')?.reason)
+  const rejected = results.find(result => result.status === 'rejected')
+  const result = requireQuota({ ...snapshot, timestamp }, rejected?.reason)
+  if (rejected && !hasQuotaFigures(result)) {
+    warn(`Google returned only the prompt credits: ${firstLine(rejected.reason)}`)
+  }
+  return result
 }
 
 /**

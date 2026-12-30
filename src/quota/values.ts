@@ -1,4 +1,9 @@
-import type { PromptCreditsInfo } from './types.js'
+import type { PromptCreditsInfo, QuotaSnapshot } from './types.js'
+
+export function hasQuotaFigures(snapshot: QuotaSnapshot): boolean {
+  return Boolean(snapshot.quotaGroups?.some(group => group.buckets.length > 0)) ||
+    snapshot.models.some(model => Number.isFinite(model.remainingPercentage) || model.isExhausted === true)
+}
 
 export function modelFraction(value: unknown, resetTime?: string): number | undefined {
   // Proto3 can omit a zero fraction while still sending the reset time.
