@@ -29,8 +29,11 @@ function requireQuota(snapshot: QuotaSnapshot, failure?: unknown): QuotaSnapshot
   const { quotaGroups, models, promptCredits } = snapshot
   if (promptCredits) {
     const { available, monthly, usedPercentage, remainingPercentage } = promptCredits
-    if ([available, monthly, usedPercentage, remainingPercentage].every(Number.isFinite)) return snapshot
-    delete snapshot.promptCredits
+    if (![available, monthly, usedPercentage, remainingPercentage].every(Number.isFinite)) {
+      delete snapshot.promptCredits
+    } else if (snapshot.method === 'google') {
+      return snapshot
+    }
   }
   if (
     quotaGroups?.some(group => group.buckets.length > 0) ||

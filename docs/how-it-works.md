@@ -20,8 +20,8 @@ across visible groups separately for each window. With no groups, it uses the lo
 ## The three methods
 
 `-m auto`, the default, tries these methods in order and stops at the first with usable figures. A response needs
-at least one quota bucket, valid prompt credits or a model with a remaining fraction. A model explicitly marked
-as exhausted also counts. Without any of these, the method fails.
+at least one quota bucket, a model with a remaining fraction or a model explicitly marked as exhausted. For
+`google`, valid prompt credits alone also count. Without any of these, the method fails.
 
 1. **`local`** asks the server of a running Antigravity IDE for model and group data.
 2. **`agy`** runs `agy usage --json`, so it works with the IDE closed. Sign in to the Antigravity CLI first. It shows

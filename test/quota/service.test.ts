@@ -267,7 +267,7 @@ describe('quota service', () => {
       request.mockReset()
       mockResponse({}, 401)
       mockResponse({ planStatus: fixture.loadCodeAssist })
-      mockResponse({ response: { groups: [] } })
+      mockResponse({ response: fixture.retrieveUserQuotaSummary })
 
       await expect(fetchQuota()).resolves.toMatchObject({ method: 'local', promptCredits: { available: 150 } })
 
@@ -294,7 +294,7 @@ describe('quota service', () => {
       mockResponse({})
       mockResponse({ response: { groups: [] } })
       mockResponse({ planStatus: fixture.loadCodeAssist })
-      mockResponse({ response: { groups: [] } })
+      mockResponse({ response: fixture.retrieveUserQuotaSummary })
 
       await expect(fetchQuota('local')).resolves.toMatchObject({ method: 'local', promptCredits: { available: 150 } })
 
@@ -346,7 +346,8 @@ describe('quota service', () => {
       [[], /invalid user status/i],
       [{ userStatus: { isAuthenticated: false, planStatus: fixture.loadCodeAssist } }, /not authenticated/i],
       [{ isAuthenticated: false, userStatus: { planStatus: fixture.loadCodeAssist } }, /not authenticated/i],
-      [{}, /no quota/i]
+      [{}, /no quota/i],
+      [{ planStatus: fixture.loadCodeAssist }, /no quota/i]
     ] as const)('rejects unusable local status %j with a reason', async (status, reason) => {
       request.mockReset()
       mockResponse(status)
@@ -356,9 +357,12 @@ describe('quota service', () => {
       expect(fetchQuotaAgy).not.toHaveBeenCalled()
     })
 
-    it('tries agy when the IDE lists a model without a figure', async () => {
+    it.each([
+      ['without credits', {}],
+      ['with credits', { planStatus: fixture.loadCodeAssist }]
+    ] as const)('tries agy when the IDE lists a model without a figure %s', async (_, extra) => {
       request.mockReset()
-      mockResponse({ cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini' }] } })
+      mockResponse({ ...extra, cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini' }] } })
       mockResponse({ response: { groups: [] } })
       fakeAgy(printUsage([gemini]))
 
