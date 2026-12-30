@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AccountManager, getAccountManager } from '../../src/accounts/manager.js'
 import * as storage from '../../src/accounts/storage.js'
-import { getAccountsDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
+import { getAccountDir, getAccountsDir, getGlobalConfigPath, getTokensPath } from '../../src/core/env.js'
 import type { StoredTokens } from '../../src/quota/types.js'
 
 const createTestTokens = (email: string): StoredTokens => ({
@@ -62,6 +62,26 @@ describe('accounts/manager', () => {
   describe('addAccount', () => {
     const plus = 'name+team@example.com'
     const underscore = 'name_team@example.com'
+
+    it('should leave account files unchanged when the config is damaged', () => {
+      const manager = getAccountManager()
+      const existingEmail = 'existing@example.com'
+      const newEmail = 'new@example.com'
+      const original = createTestTokens(existingEmail)
+      manager.addAccount(original, existingEmail)
+      const metadataPath = join(getAccountDir(existingEmail), 'metadata.json')
+      const tokensPath = join(getAccountDir(existingEmail), 'tokens.json')
+      const metadata = readFileSync(metadataPath, 'utf-8')
+      const tokens = readFileSync(tokensPath, 'utf-8')
+      writeFileSync(getGlobalConfigPath(), '{')
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      expect(() => manager.addAccount(createTestTokens(newEmail), newEmail)).toThrow('Cannot read config file')
+      expect(existsSync(getAccountDir(newEmail))).toBe(false)
+      expect(() => manager.addAccount({ ...original, accessToken: 'replacement' }, existingEmail)).toThrow('Cannot read config file')
+      expect(readFileSync(tokensPath, 'utf-8')).toBe(tokens)
+      expect(readFileSync(metadataPath, 'utf-8')).toBe(metadata)
+    })
 
     it.each([
       [plus, underscore],

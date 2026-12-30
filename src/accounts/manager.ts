@@ -152,6 +152,9 @@ export class AccountManager {
    */
   addAccount(tokens: StoredTokens, email: string): void {
     debug('account-manager', `Adding account ${email}`)
+
+    // A config that cannot be saved must stop the login before it writes the account.
+    saveConfig(loadConfig())
     
     // Save tokens
     saveAccountTokens(email, tokens)
