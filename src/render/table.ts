@@ -152,8 +152,9 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, allModels?: boolean) 
     const buckets = [...groups].flatMap(group => group.buckets)
     const fiveHour = lowestBucket(buckets, '5h')?.remainingPercentage
     const weekly = lowestBucket(buckets, 'weekly')?.remainingPercentage
+    const limits = [fiveHour, weekly].filter(value => value !== undefined)
     return {
-      sortValue: fiveHour ?? -1,
+      sortValue: limits.length ? Math.min(...limits) : -1,
       fiveHour: fiveHour === undefined ? '-' : formatQuotaRemainingBar(fiveHour),
       weekly: weekly === undefined ? '-' : formatQuotaRemainingBar(weekly)
     }

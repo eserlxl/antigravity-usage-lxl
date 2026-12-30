@@ -16,6 +16,8 @@ When two limits are equally low, the later reset time counts.
 Without `--all-models`, both tables omit Gemini 2.5 autocomplete models and groups matched only by those models.
 Groups shared with visible models still count. For each account, `--all` shows the lowest remaining percentage
 across visible groups separately for each window. With no groups, it uses the lowest visible model figure.
+The `--all` table puts the account with the most quota left first and counts the lower of its two limits. Accounts
+without a figure and those with an error come last. All other account lists, and `--all --json`, follow the address.
 `--all-models` has no effect on JSON.
 
 ## The three methods

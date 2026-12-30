@@ -21,6 +21,7 @@
 - When `agy` hangs, `auto` and `quota -m agy` say that it timed out after 15 seconds.
 - `accounts refresh` prints one check mark per account, and its lines start at the same column.
 - When no login is available, `auto` says why the IDE and `agy` failed.
+- `quota --all` orders accounts by their lower remaining limit instead of the five-hour limit alone, and other account lists follow the address.
 
 ## 0.4.1
 

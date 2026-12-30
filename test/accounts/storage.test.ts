@@ -37,6 +37,7 @@ vi.mock(import('node:fs'), async importOriginal => {
   return {
     ...fs,
     readFileSync: vi.fn(fs.readFileSync) as typeof fs.readFileSync,
+    readdirSync: vi.fn(fs.readdirSync) as unknown as typeof fs.readdirSync,
     writeFileSync: vi.fn(fs.writeFileSync),
     renameSync: vi.fn(fs.renameSync)
   }
@@ -115,6 +116,18 @@ describe('accounts/storage', () => {
       expect(emails).toContain('user1@example.com')
       expect(emails).toContain('user2@example.com')
       expect(emails.length).toBe(2)
+    })
+
+    it('should sort account emails whatever the order of the directory is', () => {
+      const emails = ['B@example.com', 'a-b@example.com', 'a@example.com', 'z@example.com']
+      for (const email of emails) {
+        saveAccountTokens(email, { accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: 0 })
+      }
+      const entries = fs.readdirSync(getAccountsDir(), { withFileTypes: true })
+      const unsorted = [2, 0, 3, 1].map(i => entries.find(entry => entry.name === emails[i])!)
+      vi.mocked(readdirSync).mockReturnValueOnce(unsorted as unknown as ReturnType<typeof readdirSync>)
+
+      expect(listAccountEmails()).toEqual(emails)
     })
   })
 

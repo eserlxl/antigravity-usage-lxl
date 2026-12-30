@@ -154,7 +154,7 @@ describe('renderAllQuotaTable', () => {
     expect(output).not.toContain('fresh@example.com:')
   })
 
-  it('orders mixed snapshots by the displayed five-hour figure and keeps errors last', () => {
+  it('orders mixed snapshots by the lower remaining figure and keeps errors last', () => {
     const table = rows([
       { email: 'err@example.com', status: 'error', isActive: false, error: 'Offline' },
       { ...account('old@example.com', [1, 0.4]), status: 'cached', cacheAge: 90 },
@@ -163,9 +163,27 @@ describe('renderAllQuotaTable', () => {
     ], 100)
 
     expect(table.slice(1)).toEqual([
-      ['new@example.com', 'GOOGLE', '-', '███████░░░ 70%', '░░░░░░░░░░ 0%'],
       ['old@example.com', 'Cached (1m)', '-', '████░░░░░░ 40%', '-'],
       ['low@example.com', 'GOOGLE', '-', '███░░░░░░░ 30%', '██████████ 100%'],
+      ['new@example.com', 'GOOGLE', '-', '███████░░░ 70%', '░░░░░░░░░░ 0%'],
+      ['err@example.com', '-', '-', 'Offline', '-']
+    ])
+  })
+
+  it('orders a weekly-only account by its weekly figure and places missing limits after zero', () => {
+    const weeklyOnly = { displayName: 'Gemini', buckets: [group('Gemini', 0, 100).buckets[0]] }
+    const noBuckets = { displayName: 'Gemini', buckets: [] }
+    const table = rows([
+      { email: 'err@example.com', status: 'error', isActive: false, error: 'Offline' },
+      account('missing@example.com', [], [noBuckets]),
+      account('zero@example.com', [], [group('Gemini', 0, 0)]),
+      account('weekly@example.com', [], [weeklyOnly])
+    ], 100)
+
+    expect(table.slice(1)).toEqual([
+      ['weekly@example.com', 'GOOGLE', '-', '-', '██████████ 100%'],
+      ['zero@example.com', 'GOOGLE', '-', '░░░░░░░░░░ 0%', '░░░░░░░░░░ 0%'],
+      ['missing@example.com', 'GOOGLE', '-', '-', '-'],
       ['err@example.com', '-', '-', 'Offline', '-']
     ])
   })

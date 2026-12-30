@@ -112,6 +112,7 @@ export function listAccountEmails(): string[] {
   return readAccountDirs(getAccountsDir())
     .filter(dir => statSync(join(dir, 'tokens.json'), { throwIfNoEntry: false })?.isFile())
     .map(dir => decodeURIComponent(basename(dir)))
+    .sort()
 }
 
 // ============================================================
