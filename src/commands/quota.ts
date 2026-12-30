@@ -93,6 +93,7 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
     const isActive = email === activeEmail
     let cache = options.refresh ? null : loadCache(email)
 
+    let fetchError: string | undefined
     if (!cache?.valid) {
       try {
         debug('quota', `Fetching fresh data for ${email}`)
@@ -101,21 +102,17 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
         return { email, isActive, status: 'success', snapshot }
       } catch (err) {
         debug('quota', `Error fetching quota for ${email}:`, err)
+        fetchError = err instanceof Error ? err.message : 'Unknown error'
         // Another command may have saved newer figures during the request.
         cache = options.refresh ? null : loadCache(email)
         if (!cache) {
-          return {
-            email,
-            isActive,
-            status: 'error',
-            error: err instanceof Error ? err.message : 'Unknown error'
-          }
+          return { email, isActive, status: 'error', error: fetchError }
         }
       }
     }
 
     debug('quota', `Using cached data for ${email}`)
-    return { email, isActive, status: 'cached', snapshot: cache.snapshot, cacheAge: cache.age }
+    return { email, isActive, status: 'cached', snapshot: cache.snapshot, cacheAge: cache.age, error: fetchError }
   }
 
   const results: AllAccountsQuotaResult[] = []

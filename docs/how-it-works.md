@@ -73,5 +73,5 @@ Each group has `buckets` with a `bucketId`, a `window` (`5h` or `weekly`), `rema
 | `status` | Other fields |
 |---|---|
 | `success` | `snapshot` with the fresh result |
-| `cached` | `snapshot` and `cacheAge` in whole seconds |
+| `cached` | `snapshot` and `cacheAge` in whole seconds, and an `error` message if the request failed and saved figures are shown instead |
 | `error` | An `error` message and no `snapshot` |

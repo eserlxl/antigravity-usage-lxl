@@ -118,7 +118,9 @@ describe('quota --json', () => {
     await quotaCommand({ all: true, json: true })
 
     expect(fetchQuota).toHaveBeenCalledTimes(ttl === 0 ? 1 : 0)
-    expect(output()).toEqual([{ email, isActive: true, status: 'cached', cacheAge: 5, snapshot }])
+    expect(output()).toEqual([{
+      email, isActive: true, status: 'cached', cacheAge: 5, snapshot, ...(ttl === 0 && { error: 'offline' })
+    }])
     expect(process.exitCode).toBe(exitCode)
   })
 

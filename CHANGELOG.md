@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- `quota --all` now says why it shows saved figures, in the table and as `error` in the JSON entry.
+
 ## 0.4.1
 
 Only the build tools changed. The command works as in 0.4.0.

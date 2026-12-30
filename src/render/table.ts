@@ -220,6 +220,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
   const table = new Table(tableOptions)
 
   const errors: string[] = []
+  const staleReasons: string[] = []
 
   for (const { result, fiveHour, weekly } of sortedResults) {
     const nameDisplay = result.isActive
@@ -241,6 +242,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
       if (result.status === 'cached') {
         const age = formatCacheAge(result.cacheAge)
         source = totalWidth < 100 ? `C ${age}` : `Cached (${age})`
+        if (result.error) staleReasons.push(`${result.email}: ${result.error}`)
       }
 
       // Get credits
@@ -267,6 +269,13 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
     console.log(`\n⚠️  ${errors.length} account(s) had errors:`)
     for (const err of errors) {
       console.log(`   - ${err}`)
+    }
+  }
+
+  if (staleReasons.length > 0) {
+    console.log(`\n⚠️  Saved figures are shown for ${staleReasons.length} account(s) because the request failed:`)
+    for (const reason of staleReasons) {
+      console.log(`   - ${reason}`)
     }
   }
 

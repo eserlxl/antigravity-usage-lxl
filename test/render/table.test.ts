@@ -107,6 +107,19 @@ describe('renderAllQuotaTable', () => {
     expect(table[2][1]).toBe('C <1m')
   })
 
+  it('lists why saved figures are shown for cached rows', () => {
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+    renderAllQuotaTable([
+      { ...account('old@example.com', [0.4]), status: 'cached', cacheAge: 59, error: 'invalid_grant' },
+      { ...account('fresh@example.com', [0.4]), status: 'cached', cacheAge: 5 }
+    ], { allModels: false })
+    const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
+
+    expect(output).toContain('Saved figures are shown for 1 account(s)')
+    expect(output).toContain('old@example.com: invalid_grant')
+    expect(output).not.toContain('fresh@example.com:')
+  })
+
   it('orders mixed snapshots by the displayed five-hour figure and keeps errors last', () => {
     const table = rows([
       { email: 'err@example.com', status: 'error', isActive: false, error: 'Offline' },
