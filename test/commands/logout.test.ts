@@ -48,9 +48,10 @@ describe('logout', () => {
   })
 
   it('removes both account directories and an independent legacy login with --all', () => {
+    const legacy = { ...tokens, accessToken: 'legacy-access', refreshToken: 'legacy-refresh' }
     manager.addAccount({ ...tokens, email }, email)
     manager.addAccount({ ...tokens, email: other }, other)
-    writeFileSync(getTokensPath(), JSON.stringify(tokens))
+    writeFileSync(getTokensPath(), JSON.stringify(legacy))
 
     logoutCommand({ all: true })
 

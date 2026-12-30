@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActiveAccountEmail } from '../../src/accounts/config.js'
@@ -9,7 +10,7 @@ import {
   removeAccountCommand,
   switchAccountCommand
 } from '../../src/commands/accounts.js'
-import { getGlobalConfigPath } from '../../src/core/env.js'
+import { getAccountDir, getGlobalConfigPath } from '../../src/core/env.js'
 
 const question = vi.fn()
 const close = vi.fn()
@@ -114,6 +115,7 @@ describe('accounts remove', () => {
 describe('accounts current', () => {
   const email = 'current@example.com'
   const missing = 'bob@example.com'
+  const damaged = 'damaged@example.com'
   const tokens = { accessToken: 'test', refreshToken: 'refresh', expiresAt: Date.now() + 3_600_000 }
   const manager = getAccountManager()
   let output: string[]
@@ -150,7 +152,21 @@ describe('accounts current', () => {
     currentAccountCommand()
 
     const text = output.join('\n')
-    expect(text).toContain('credentials of this account are missing')
+    expect(text).toContain('credentials of this account are missing or damaged')
+    expect(text).toContain('`antigravity-usage login`')
+    expect(text.includes('`antigravity-usage accounts switch <email>`')).toBe(others)
+  })
+
+  it.each([false, true])('names damaged credentials and the next command (other accounts: %s)', others => {
+    if (others) manager.addAccount({ ...tokens, email }, email)
+    manager.addAccount({ ...tokens, email: damaged }, damaged)
+    writeFileSync(join(getAccountDir(damaged), 'tokens.json'), '{')
+
+    currentAccountCommand()
+
+    const text = output.join('\n')
+    expect(text).toContain('Status: ❌ invalid')
+    expect(text).toContain('credentials of this account are missing or damaged')
     expect(text).toContain('`antigravity-usage login`')
     expect(text.includes('`antigravity-usage accounts switch <email>`')).toBe(others)
   })
@@ -336,14 +352,51 @@ describe('accounts refresh', () => {
     })
     expect(output).toContain(`✅ ${expired}`)
     expect(output).toContain(`⏭️  ${valid} (token still valid)`)
-    expect(output).toContain('✅ All 2 account(s) refreshed successfully!')
+    expect(output).toContain('✅ 1 account(s) refreshed, 1 still valid.')
     const checkLines = output.flatMap(entry => entry.split('\n')).filter(line => line.includes('✅'))
     expect(checkLines).toEqual([
       `✅ ${expired}`,
-      '✅ All 2 account(s) refreshed successfully!'
+      '✅ 1 account(s) refreshed, 1 still valid.'
     ])
     expect(process.exit).not.toHaveBeenCalled()
     expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('names only refreshed accounts with --all when none are still valid', async () => {
+    const second = 'second@example.com'
+    manager.addAccount(expiredTokens(expired), expired)
+    manager.addAccount(expiredTokens(second), second)
+
+    await refreshAccountCommand(undefined, { all: true })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(output).toContain('✅ 2 account(s) refreshed.')
+    expect(output.join('\n')).not.toContain('still valid')
+    expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('names only still valid accounts with --all when none are refreshed', async () => {
+    const second = 'second@example.com'
+    manager.addAccount(validTokens(valid), valid)
+    manager.addAccount(validTokens(second), second)
+
+    await refreshAccountCommand(undefined, { all: true })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(output).toContain('✅ 2 account(s) still valid.')
+    expect(output.join('\n')).not.toContain('refreshed')
+    expect(process.exitCode).toBe(exitCode)
+  })
+
+  it('keeps failure text and exit code with --all when a refresh fails', async () => {
+    manager.addAccount(validTokens(valid), valid)
+    manager.addAccount(expiredTokens(expired), expired)
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+
+    await refreshAccountCommand(undefined, { all: true })
+
+    expect(output).toContain('⚠️  Failed to refresh 1 of 2 account(s).')
+    expect(process.exitCode).toBe(1)
   })
 
   it('exits with 0 for --all when there are no accounts', async () => {

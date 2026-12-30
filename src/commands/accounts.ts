@@ -131,10 +131,11 @@ export function currentAccountCommand(): void {
         const expiresAt = new Date(account.tokens.expiresAt).toLocaleString()
         console.log(`   Token expires: ${expiresAt}`)
       }
-    } else {
-      warn('The credentials of this account are missing.')
+    }
+    if (!account?.tokens) {
+      warn('The credentials of this account are missing or damaged.')
       info('\nRun `antigravity-usage login` to log in again.')
-      if (manager.getAccountEmails().length > 0) {
+      if (manager.getAccountEmails().some(email => email !== active)) {
         info('Or run `antigravity-usage accounts switch <email>` to use another account.')
       }
     }
@@ -185,7 +186,8 @@ export async function refreshAccountCommand(email: string | undefined, options: 
     
     console.log(`\n🔄 Refreshing ${emails.length} account(s)...\n`)
     
-    let successCount = 0
+    let refreshedCount = 0
+    let validCount = 0
     let failCount = 0
     
     for (const e of emails) {
@@ -194,10 +196,10 @@ export async function refreshAccountCommand(email: string | undefined, options: 
         if (tokenManager.isTokenExpired()) {
           await tokenManager.refreshToken()
           success(e)
-          successCount++
+          refreshedCount++
         } else {
           info(`⏭️  ${e} (token still valid)`)
-          successCount++
+          validCount++
         }
       } catch (err) {
         logError(`${e}: ${refreshFailure(err)}`)
@@ -212,7 +214,10 @@ export async function refreshAccountCommand(email: string | undefined, options: 
       warn(`Failed to refresh ${failCount} of ${emails.length} account(s).`)
       process.exitCode = 1
     } else {
-      success(`All ${successCount} account(s) refreshed successfully!`)
+      const parts: string[] = []
+      if (refreshedCount > 0) parts.push(`${refreshedCount} account(s) refreshed`)
+      if (validCount > 0) parts.push(`${validCount} ${refreshedCount > 0 ? '' : 'account(s) '}still valid`)
+      success(`${parts.join(', ')}.`)
     }
     return
   }
