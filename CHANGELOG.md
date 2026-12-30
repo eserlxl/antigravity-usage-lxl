@@ -16,6 +16,7 @@
 - `logout` removes an old copy of the same login even when it has no address.
 - A login with a damaged config no longer leaves behind a new account or replaces an existing login.
 - Google quota still appears with a warning when the project ID cannot be saved.
+- `accounts current` says when the credentials of the active account are missing and what to run.
 
 ## 0.4.1
 

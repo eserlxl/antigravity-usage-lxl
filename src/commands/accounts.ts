@@ -127,15 +127,21 @@ export function currentAccountCommand(): void {
     console.log(`📍 Active account: ${active}`)
     
     // Get account info
-    const info = manager.getAccountInfo(active)
-    if (info) {
-      const statusIcon = info.status === 'valid' ? '✅' : 
-                        info.status === 'expired' ? '⚠️' : '❌'
-      console.log(`   Status: ${statusIcon} ${info.status}`)
-      
-      if (info.tokens?.expiresAt) {
-        const expiresAt = new Date(info.tokens.expiresAt).toLocaleString()
+    const account = manager.getAccountInfo(active)
+    if (account) {
+      const statusIcon = account.status === 'valid' ? '✅' :
+                        account.status === 'expired' ? '⚠️' : '❌'
+      console.log(`   Status: ${statusIcon} ${account.status}`)
+
+      if (account.tokens?.expiresAt) {
+        const expiresAt = new Date(account.tokens.expiresAt).toLocaleString()
         console.log(`   Token expires: ${expiresAt}`)
+      }
+    } else {
+      warn('The credentials of this account are missing.')
+      info('\nRun `antigravity-usage login` to log in again.')
+      if (manager.getAccountEmails().length > 0) {
+        info('Or run `antigravity-usage accounts switch <email>` to use another account.')
       }
     }
     console.log()

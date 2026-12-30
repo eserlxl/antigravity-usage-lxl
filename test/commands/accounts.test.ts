@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setActiveAccountEmail } from '../../src/accounts/config.js'
 import { getAccountManager } from '../../src/accounts/index.js'
-import { removeAccountCommand } from '../../src/commands/accounts.js'
+import { currentAccountCommand, removeAccountCommand } from '../../src/commands/accounts.js'
 import { getGlobalConfigPath } from '../../src/core/env.js'
 
 const question = vi.fn()
@@ -89,5 +90,59 @@ describe('accounts remove', () => {
     expect(manager.hasAccount(email)).toBe(false)
     expect(manager.getActiveEmail()).toBe(other)
     expect(process.exitCode).toBe(exitCode)
+  })
+})
+
+describe('accounts current', () => {
+  const email = 'current@example.com'
+  const missing = 'bob@example.com'
+  const tokens = { accessToken: 'test', refreshToken: 'refresh', expiresAt: Date.now() + 3_600_000 }
+  const manager = getAccountManager()
+  let output: string[]
+
+  beforeEach(() => {
+    output = []
+    const capture = (message = '') => { output.push(message) }
+    vi.spyOn(console, 'log').mockImplementation(capture)
+    vi.spyOn(console, 'warn').mockImplementation(capture)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('shows the status of a usable account', () => {
+    manager.addAccount({ ...tokens, email }, email)
+
+    currentAccountCommand()
+
+    expect(output).toEqual([
+      '',
+      `📍 Active account: ${email}`,
+      '   Status: ✅ valid',
+      `   Token expires: ${new Date(tokens.expiresAt).toLocaleString()}`,
+      ''
+    ])
+  })
+
+  it.each([false, true])('names missing credentials and the next command (other accounts: %s)', others => {
+    if (others) manager.addAccount({ ...tokens, email }, email)
+    setActiveAccountEmail(missing)
+
+    currentAccountCommand()
+
+    const text = output.join('\n')
+    expect(text).toContain('credentials of this account are missing')
+    expect(text).toContain('`antigravity-usage login`')
+    expect(text.includes('`antigravity-usage accounts switch <email>`')).toBe(others)
+  })
+
+  it('asks for a login when no account is active', () => {
+    currentAccountCommand()
+
+    const text = output.join('\n')
+    expect(text).toContain('No active account set.')
+    expect(text).toContain('`antigravity-usage login`')
+    expect(text).not.toContain('credentials')
   })
 })
