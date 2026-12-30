@@ -5,6 +5,7 @@
 - `quota --all` now says why it shows saved figures, in the table and as `error` in the JSON entry.
 - The account tables show long addresses whole, on a second line where needed.
 - `auto` tries `agy` when the IDE returns only prompt credits and no model or group figures.
+- `quota -m google` no longer prints `Prompt credits: 0 / 0` with an empty table for an account without credits.
 
 ## 0.4.1
 

@@ -4,7 +4,7 @@
 
 import { debug } from '../core/logger.js'
 import type { QuotaSnapshot, ModelQuotaInfo, PromptCreditsInfo, QuotaGroupSummaryInfo } from '../quota/types.js'
-import { bucketPercentage, hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
+import { bucketPercentage, hasValidModelLabel, modelFraction, promptCredits, timeUntilResetMs } from '../quota/values.js'
 import type {
   LoadCodeAssistResponse,
   FetchAvailableModelsResponse,
@@ -37,24 +37,7 @@ function parseModelInfo(modelId: string, model: ModelInfo): ModelQuotaInfo {
  * Parse prompt credits from loadCodeAssist response
  */
 function parsePromptCredits(response: LoadCodeAssistResponse): PromptCreditsInfo | undefined {
-  const monthly = response.planInfo?.monthlyPromptCredits
-  const available = response.availablePromptCredits
-
-  if (typeof monthly !== 'number' || typeof available !== 'number') {
-    return undefined
-  }
-
-  const used = monthly - available
-  const usedPercentage = monthly > 0 ? used / monthly : 0
-  const remainingPercentage = monthly > 0 ? available / monthly : 0
-
-  const credits = {
-    available,
-    monthly,
-    usedPercentage,
-    remainingPercentage
-  }
-  return Object.values(credits).every(Number.isFinite) ? credits : undefined
+  return promptCredits(response.availablePromptCredits, response.planInfo?.monthlyPromptCredits)
 }
 
 export function parseQuotaGroups(summary: RetrieveUserQuotaSummaryResponse): QuotaGroupSummaryInfo[] {

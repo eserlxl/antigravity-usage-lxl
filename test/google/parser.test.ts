@@ -33,11 +33,24 @@ describe('parseQuotaGroups', () => {
 
 describe('parseQuotaSnapshot', () => {
   it.each([
-    [NaN, 100], [20, Infinity], [null, 100], [20, '100'], [1, Number.MIN_VALUE]
-  ])('omits invalid prompt credits (%s available, %s monthly)', (availablePromptCredits, monthlyPromptCredits) => {
+    [NaN, 100], [20, Infinity], [null, 100], [20, '100'], [1, Number.MIN_VALUE],
+    [150, 0], [150, -200], [-10, 200]
+  ])('omits invalid or zero/negative prompt credits (%s available, %s monthly)', (availablePromptCredits, monthlyPromptCredits) => {
     const response = { availablePromptCredits, planInfo: { monthlyPromptCredits } } as LoadCodeAssistResponse
 
     expect(parseQuotaSnapshot(response, {}).promptCredits).toBeUndefined()
+  })
+
+  it('parses 150 of 200 prompt credits correctly', () => {
+    const response = { availablePromptCredits: 150, planInfo: { monthlyPromptCredits: 200 } } as LoadCodeAssistResponse
+    const snapshot = parseQuotaSnapshot(response, {})
+
+    expect(snapshot.promptCredits).toEqual({
+      available: 150,
+      monthly: 200,
+      usedPercentage: 0.25,
+      remainingPercentage: 0.75
+    })
   })
 
   it.each(['null', '{"models":{"gemini":null}}'])('keeps credits for an empty model response %s', body => {

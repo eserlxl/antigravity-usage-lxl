@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bucketPercentage, modelFraction, modelPercentage, timeUntilResetMs } from '../../src/quota/values.js'
+import { bucketPercentage, modelFraction, modelPercentage, promptCredits, timeUntilResetMs } from '../../src/quota/values.js'
 
 describe('quota values', () => {
   it.each([null, '0.5', false, NaN, Infinity, -Infinity])('rejects invalid fraction %s', value => {
@@ -26,6 +26,24 @@ describe('quota values', () => {
   ])('rounds %s to %i percent for both buckets and model displays', (fraction, percent) => {
     expect(bucketPercentage(fraction)).toBe(percent)
     expect(modelPercentage(fraction)).toBe(percent)
+  })
+})
+
+describe('promptCredits', () => {
+  it.each([
+    [150, 0], [150, -200], [-10, 200], [NaN, 200], [150, NaN],
+    ['150', 200], [150, '200'], [undefined, 200], [150, undefined]
+  ])('omits prompt credits for invalid or non-positive values (%s available, %s monthly)', (available, monthly) => {
+    expect(promptCredits(available, monthly)).toBeUndefined()
+  })
+
+  it('calculates valid prompt credits correctly', () => {
+    expect(promptCredits(150, 200)).toEqual({
+      available: 150,
+      monthly: 200,
+      usedPercentage: 0.25,
+      remainingPercentage: 0.75
+    })
   })
 })
 

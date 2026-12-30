@@ -103,8 +103,8 @@ describe('local-parser', () => {
       ])
     })
 
-    it('should handle zero limit prompt credits', () => {
-      const userStatus: ConnectUserStatus = {
+    it('should handle zero or negative limit prompt credits', () => {
+      const userStatusZero: ConnectUserStatus = {
         quota: {
           promptCredits: {
             limit: 0,
@@ -113,9 +113,36 @@ describe('local-parser', () => {
           }
         }
       }
+      const userStatusNegative: ConnectUserStatus = {
+        quota: {
+          promptCredits: {
+            limit: -200,
+            remaining: 150,
+            used: 0
+          }
+        }
+      }
 
+      expect(parseLocalQuotaSnapshot(userStatusZero).promptCredits).toBeUndefined()
+      expect(parseLocalQuotaSnapshot(userStatusNegative).promptCredits).toBeUndefined()
+    })
+
+    it('parses 150 of 200 prompt credits correctly', () => {
+      const userStatus: ConnectUserStatus = {
+        quota: {
+          promptCredits: {
+            limit: 200,
+            remaining: 150
+          }
+        }
+      }
       const snapshot = parseLocalQuotaSnapshot(userStatus)
-      expect(snapshot.promptCredits).toBeUndefined()
+      expect(snapshot.promptCredits).toEqual({
+        available: 150,
+        monthly: 200,
+        usedPercentage: 0.25,
+        remainingPercentage: 0.75
+      })
     })
 
     it('should fall back to alternative field names', () => {

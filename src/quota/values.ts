@@ -1,8 +1,21 @@
+import type { PromptCreditsInfo } from './types.js'
+
 export function modelFraction(value: unknown, resetTime?: string): number | undefined {
   // Proto3 can omit a zero fraction while still sending the reset time.
   if (value === undefined && resetTime && !Number.isNaN(Date.parse(resetTime))) return 0
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   return Math.max(0, Math.min(1, value))
+}
+
+export function promptCredits(available: unknown, monthly: unknown): PromptCreditsInfo | undefined {
+  if (typeof available !== 'number' || typeof monthly !== 'number' || available < 0 || monthly <= 0) return undefined
+  const credits = {
+    available,
+    monthly,
+    usedPercentage: (monthly - available) / monthly,
+    remainingPercentage: available / monthly
+  }
+  return Object.values(credits).every(Number.isFinite) ? credits : undefined
 }
 
 export function bucketPercentage(value: unknown): number | undefined {

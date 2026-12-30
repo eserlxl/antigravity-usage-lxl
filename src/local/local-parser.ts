@@ -3,7 +3,7 @@
  */
 
 import type { QuotaSnapshot, ModelQuotaInfo, PromptCreditsInfo } from '../quota/types.js'
-import { hasValidModelLabel, modelFraction, timeUntilResetMs } from '../quota/values.js'
+import { hasValidModelLabel, modelFraction, promptCredits, timeUntilResetMs } from '../quota/values.js'
 import type { ConnectUserStatus } from './connect-client.js'
 import { debug } from '../core/logger.js'
 
@@ -46,21 +46,8 @@ function parsePromptCredits(credits: NonNullable<ConnectUserStatus['quota']>['pr
 
   const limit = credits.limit ?? 0
   const remaining = credits.remaining ?? (limit - (credits.used ?? 0))
-  const used = credits.used ?? (limit - remaining)
 
-  if (limit === 0) {
-    return undefined
-  }
-
-  const usedPercentage = limit > 0 ? used / limit : 0
-  const remainingPercentage = limit > 0 ? remaining / limit : 1
-
-  return {
-    available: remaining,
-    monthly: limit,
-    usedPercentage,
-    remainingPercentage
-  }
+  return promptCredits(remaining, limit)
 }
 
 /**
