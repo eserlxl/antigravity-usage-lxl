@@ -12,6 +12,7 @@
 - Model rows show long reset times in days, as in `6d 23h`, like the group rows.
 - `doctor` masks the account address in the tokens file path.
 - `accounts add` now accepts `--no-browser`, `--manual` and `--port` (`-p`), like `login`.
+- The build no longer writes the unused type file `dist/index.d.ts` and takes about a third of the time.
 
 ## 0.4.1
 
