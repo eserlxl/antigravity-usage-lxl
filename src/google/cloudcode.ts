@@ -139,13 +139,14 @@ export class CloudCodeClient {
       
       if (response.status === 429) {
         const retryAfter = response.headers.get('retry-after')?.trim()
-        let retryMs: number | undefined
+        let retryMs = 0
         if (retryAfter && /^\d+$/.test(retryAfter)) {
           retryMs = Number(retryAfter) * 1000
         } else if (retryAfter?.includes(':')) {
-          retryMs = Math.max(0, Date.parse(retryAfter) - Date.now())
+          retryMs = Date.parse(retryAfter) - Date.now()
         }
-        throw new RateLimitError('Rate limited by Google API', Number.isFinite(retryMs) ? retryMs : undefined)
+        const hint = retryMs > 0 ? `. Retry after ${Math.ceil(retryMs / 1000)} seconds.` : ''
+        throw new RateLimitError(`Rate limited by Google API${hint}`)
       }
       
       if (response.status >= 500) {

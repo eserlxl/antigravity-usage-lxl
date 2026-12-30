@@ -67,16 +67,29 @@ describe('CloudCodeClient', () => {
   })
 
   it.each([
-    ['12', 12_000],
-    ['Thu, 01 Jan 2026 00:00:03 GMT', 3000],
-    ['Wed, 31 Dec 2025 23:59:59 GMT', 0],
-    ['-1', undefined],
-    ['1.5', undefined],
-    ['later', undefined]
-  ] as const)('parses Retry-After %s', async (value, retryAfterMs) => {
+    ['12', 'Rate limited by Google API. Retry after 12 seconds.'],
+    ['Thu, 01 Jan 2026 00:00:03 GMT', 'Rate limited by Google API. Retry after 3 seconds.'],
+    ['Wed, 31 Dec 2025 23:59:59 GMT', 'Rate limited by Google API'],
+    ['0', 'Rate limited by Google API'],
+    ['-1', 'Rate limited by Google API'],
+    ['1.5', 'Rate limited by Google API'],
+    ['later', 'Rate limited by Google API'],
+    ['at 12:00', 'Rate limited by Google API'],
+    [null, 'Rate limited by Google API']
+  ] as const)('parses Retry-After %s', async (value, message) => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, {
-      status: 429, headers: { 'Retry-After': value }
+      status: 429, headers: value === null ? {} : { 'Retry-After': value }
     }))
-    await expect(client.loadCodeAssist()).rejects.toMatchObject({ name: 'RateLimitError', retryAfterMs })
+    await expect(client.loadCodeAssist()).rejects.toMatchObject({ name: 'RateLimitError', message })
+  })
+
+  it('rounds a future Retry-After date up to seconds', async () => {
+    vi.advanceTimersByTime(500)
+    vi.mocked(fetch).mockResolvedValue(new Response(null, {
+      status: 429, headers: { 'Retry-After': 'Thu, 01 Jan 2026 00:00:03 GMT' }
+    }))
+    await expect(client.loadCodeAssist()).rejects.toMatchObject({
+      message: 'Rate limited by Google API. Retry after 3 seconds.'
+    })
   })
 })

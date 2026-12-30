@@ -163,9 +163,6 @@ function handleQuotaError(err: unknown): never {
     logError(`Failed to fetch quota: ${message}`)
     debug('quota', 'Error details', err)
   }
-  if (err instanceof RateLimitError && err.retryAfterMs) {
-    console.error(`Retry after ${Math.ceil(err.retryAfterMs / 1000)} seconds.`)
-  }
   process.exit(1)
 }
 

@@ -24,12 +24,9 @@ export class NetworkError extends Error {
 }
 
 export class RateLimitError extends Error {
-  retryAfterMs?: number
-
-  constructor(message = 'Rate limited. Please try again later.', retryAfterMs?: number) {
+  constructor(message = 'Rate limited. Please try again later.') {
     super(message)
     this.name = 'RateLimitError'
-    this.retryAfterMs = retryAfterMs
   }
 }
 

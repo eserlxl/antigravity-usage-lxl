@@ -59,7 +59,7 @@ describe('quota --json', () => {
     [new NotLoggedInError(), ['❌ Not logged in. Run: antigravity-usage login']],
     [new AuthenticationError(), ['❌ Authentication failed. Please login again.']],
     [new NetworkError(), ['❌ Network error. Please check your connection.']],
-    [new RateLimitError('Slow down', 1500), ['❌ Slow down', 'Retry after 2 seconds.']],
+    [new RateLimitError('Rate limited by Google API. Retry after 12 seconds.'), ['❌ Rate limited by Google API. Retry after 12 seconds.']],
     [new RateLimitError('Slow down'), ['❌ Slow down']],
     [new APIError('Server failed', 500), ['❌ Server failed']],
     [new Error('boom'), ['❌ Failed to fetch quota: boom']],
@@ -72,6 +72,20 @@ describe('quota --json', () => {
     expect(process.exit).toHaveBeenCalledWith(1)
     expect(console.log).not.toHaveBeenCalled()
     expect(vi.mocked(console.error).mock.calls).toEqual(expected.map(line => [line]))
+  })
+
+  it.each([false, true])('shows the rate limit wait for all accounts with json=%s', async json => {
+    const message = 'Rate limited by Google API. Retry after 12 seconds.'
+    vi.mocked(fetchQuota).mockRejectedValue(new RateLimitError(message))
+
+    await quotaCommand({ all: true, refresh: true, json })
+
+    if (json) {
+      expect(output()).toMatchObject([{ email, status: 'error', error: message }])
+    } else {
+      expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain(message)
+    }
+    expect(process.exitCode).toBe(1)
   })
 
   it.each([
