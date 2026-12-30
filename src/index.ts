@@ -87,9 +87,9 @@ program
   .option('--json', 'Output as JSON')
   .addOption(new Option('-m, --method <method>', 'Quota method')
     .choices(['auto', 'local', 'agy', 'google']).default('auto'))
-  .option('--all', 'Show quota for all accounts')
-  .option('-a, --account <email>', 'Show quota for specific account', parseAccount)
-  .option('--refresh', 'Force refresh (ignore cache)')
+  .option('--all', 'Show quota for all accounts, from Google or the cache')
+  .option('-a, --account <email>', 'Show quota for specific account, from Google', parseAccount)
+  .option('--refresh', 'With --all, ignore the cache')
   .option('--all-models', 'Include autocomplete models (Gemini 2.5) in quota display')
   .action(quotaCommand)
 

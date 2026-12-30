@@ -26,6 +26,7 @@
 - The quota table fits into an 80-column terminal, using shorter headings and wrapping long model names below 100 columns.
 - `quota --all` fits narrower terminals by wrapping account addresses.
 - `accounts refresh --all` counts refreshed and still valid accounts separately in its summary, and `accounts current` gives the next command when an account's credentials are missing or damaged.
+- `quota --help` says that `--refresh` belongs to `--all`, and where `--all` and `--account` get their figures.
 
 ## 0.4.1
 

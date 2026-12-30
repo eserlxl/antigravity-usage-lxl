@@ -48,6 +48,9 @@ account list shows prompt credits only from a fresh cache.
 saved lifetime expires (five minutes by default) or at the first model or group bucket reset after the figures were read,
 whichever comes first.
 
+`preferences.cacheTTL` in `~/.config/antigravity-usage/config.json` sets the lifetime of snapshots saved from then on,
+in seconds. The default is 300. With 0 every `--all` asks Google, and a saved snapshot only helps when that fails.
+
 If the snapshot is missing or stale, the command asks Google. If the request fails, it can still use a stale
 snapshot. It ignores entries with an invalid or future `cachedAt` timestamp or a different account email, and those that version
 0.3.1 or older saved.
