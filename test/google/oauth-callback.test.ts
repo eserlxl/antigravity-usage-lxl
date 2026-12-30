@@ -4,7 +4,7 @@ import { createConnection, type AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import open from 'open'
 import { getAccountManager } from '../../src/accounts/index.js'
-import { addAccountCommand } from '../../src/commands/accounts.js'
+import { loginCommand } from '../../src/commands/login.js'
 import { startOAuthFlow } from '../../src/google/oauth.js'
 
 const localFetch = fetch
@@ -55,7 +55,7 @@ describe('OAuth callback server', () => {
     let sendTokens!: (response: Response) => void
     mockGoogle(new Promise(resolve => { sendTokens = resolve }))
     const listen = vi.spyOn(Server.prototype, 'listen')
-    const login = addAccountCommand()
+    const login = loginCommand({})
     await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
     const { redirect, state } = loginParams()
     expect(listen).toHaveBeenCalledOnce()
@@ -91,8 +91,8 @@ describe('OAuth callback server', () => {
     }
   })
 
-  it('fails accounts add when the login is denied', async () => {
-    const login = addAccountCommand()
+  it('fails login when the login is denied', async () => {
+    const login = loginCommand({})
     await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
     const { redirect, state } = loginParams()
     await localFetch(`${redirect}?error=denied&state=${state}`)
@@ -139,10 +139,13 @@ describe('OAuth callback server', () => {
   })
 })
 
-describe('login arguments', () => {
+describe.each([
+  { name: 'login', command: ['login'] },
+  { name: 'accounts add', command: ['accounts', 'add'] }
+])('$name arguments', ({ command }) => {
   beforeEach(() => {
     vi.resetModules()
-    process.argv = [...argv.slice(0, 2), 'login']
+    process.argv = [...argv.slice(0, 2), ...command]
   })
 
   it('prints the URL without opening a browser and handles an error with valid state', async () => {

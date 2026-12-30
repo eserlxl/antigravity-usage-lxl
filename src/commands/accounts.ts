@@ -4,7 +4,6 @@
 
 import { createInterface } from 'node:readline/promises'
 import { getAccountManager } from '../accounts/index.js'
-import { startOAuthFlow } from '../google/oauth.js'
 import { getTokenManagerForAccount, resetTokenManager } from '../google/token-manager.js'
 import { renderAccountsTable } from '../render/table.js'
 import { NetworkError, TokenRefreshError } from '../core/errors.js'
@@ -26,28 +25,6 @@ export function listAccountsCommand(): void {
   const summaries = manager.getAccountSummaries()
   
   renderAccountsTable(summaries)
-}
-
-/**
- * Add a new account (triggers OAuth flow)
- */
-export async function addAccountCommand(): Promise<void> {
-  info('Adding a new account...')
-  
-  const result = await startOAuthFlow()
-  
-  if (result.success) {
-    success(`Account added successfully${result.email ? `: ${result.email}` : ''}!`)
-    
-    // Show updated account list
-    const manager = getAccountManager()
-    const summaries = manager.getAccountSummaries()
-    console.log('\nYour accounts:')
-    renderAccountsTable(summaries)
-  } else {
-    logError(`Failed to add account: ${result.error}`)
-    process.exitCode = 1
-  }
 }
 
 /**

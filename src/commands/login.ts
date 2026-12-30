@@ -1,8 +1,5 @@
 /**
  * Login command - authenticate with Google
- * 
- * This is kept for backward compatibility.
- * For multi-account management, use `antigravity-usage accounts add`
  */
 
 import { startOAuthFlow } from '../google/oauth.js'

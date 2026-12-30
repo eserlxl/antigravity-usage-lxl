@@ -45,7 +45,7 @@ antigravity-usage status --all               # every account
 
 antigravity-usage accounts                   # same as accounts list
 antigravity-usage accounts list              # login status, cached credits and last use
-antigravity-usage accounts add               # sign in with the default login settings
+antigravity-usage accounts add               # same as login; accepts the login options above
 antigravity-usage accounts switch <email>    # choose the active account
 antigravity-usage accounts current           # show the active account
 antigravity-usage accounts refresh [email]   # renew the named or active account's token if needed

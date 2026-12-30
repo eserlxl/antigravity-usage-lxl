@@ -13,7 +13,7 @@ import { statusCommand } from './commands/status.js'
 import { quotaCommand } from './commands/quota.js'
 import { doctorCommand } from './commands/doctor.js'
 import {
-  addAccountCommand, currentAccountCommand, listAccountsCommand,
+  currentAccountCommand, listAccountsCommand,
   refreshAccountCommand, removeAccountCommand, switchAccountCommand
 } from './commands/accounts.js'
 
@@ -30,6 +30,14 @@ function parsePort(value: string): number {
     throw new InvalidArgumentError('Port must be a decimal number from 1 to 65535.')
   }
   return port
+}
+
+function configureLoginCommand(command: Command): Command {
+  return command
+    .option('--no-browser', 'Do not open browser, print URL instead')
+    .option('--manual', 'Manual login flow (copy-paste URL)')
+    .option('-p, --port <port>', 'Port for OAuth callback server', parsePort)
+    .action(loginCommand)
 }
 
 const program = new Command()
@@ -50,13 +58,11 @@ program
   })
 
 // Login command
-program
-  .command('login')
-  .description('Authenticate with Google (adds a new account)')
-  .option('--no-browser', 'Do not open browser, print URL instead')
-  .option('--manual', 'Manual login flow (copy-paste URL)')
-  .option('-p, --port <port>', 'Port for OAuth callback server', parsePort)
-  .action(loginCommand)
+configureLoginCommand(
+  program
+    .command('login')
+    .description('Authenticate with Google (adds a new account)')
+)
 
 // Logout command
 program
@@ -98,10 +104,11 @@ accountsCmd
   .description('List all accounts')
   .action(listAccountsCommand)
 
-accountsCmd
-  .command('add')
-  .description('Add a new account (triggers OAuth login)')
-  .action(addAccountCommand)
+configureLoginCommand(
+  accountsCmd
+    .command('add')
+    .description('Add a new account (triggers OAuth login)')
+)
 
 accountsCmd
   .command('switch')

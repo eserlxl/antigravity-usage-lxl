@@ -52,7 +52,8 @@ describe('account arguments', () => {
 
   it.each([
     ['logout', active, other], ['accounts', 'remove', active, other, '--force'], ['accounts', 'bogus'],
-    ['accounts', 'switch', active, other], ['status', active], ['quota', active]
+    ['accounts', 'switch', active, other], ['accounts', 'add', active], ['login', active],
+    ['status', active], ['quota', active]
   ])('rejects the extra argument in %s %s', async (...args) => {
     process.argv.push(...args)
 
@@ -93,5 +94,33 @@ describe('account arguments', () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(active))
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(other))
     expect(process.exitCode).toBe(exitCode)
+  })
+
+  it.each([
+    { name: 'success', result: { success: true, email: active } as const, expectedExitCode: exitCode },
+    { name: 'denied login', result: { success: false, error: 'access_denied' } as const, expectedExitCode: 1 }
+  ])('runs accounts add with login options and messages on $name', async ({ result, expectedExitCode }) => {
+    const run = async (command: string[]) => {
+      vi.resetModules()
+      vi.mocked(console.log).mockClear()
+      vi.mocked(console.error).mockClear()
+      process.exitCode = exitCode
+      process.argv = [...argv.slice(0, 2), ...command, '--no-browser', '--manual', '-p', '8080']
+      const flow = vi.spyOn(await import('../../src/google/oauth.js'), 'startOAuthFlow').mockResolvedValue(result)
+      await import('../../src/index.js')
+      return {
+        flowCalls: [...flow.mock.calls],
+        logs: [...vi.mocked(console.log).mock.calls],
+        errors: [...vi.mocked(console.error).mock.calls],
+        code: process.exitCode
+      }
+    }
+
+    const loginRun = await run(['login'])
+    const addRun = await run(['accounts', 'add'])
+
+    expect(loginRun.flowCalls).toEqual([[{ noBrowser: true, manual: true, port: 8080 }]])
+    expect(addRun).toEqual(loginRun)
+    expect(addRun.code).toBe(expectedExitCode)
   })
 })
