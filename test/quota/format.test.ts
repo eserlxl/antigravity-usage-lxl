@@ -56,18 +56,55 @@ describe('printQuotaJson', () => {
 })
 
 describe('printQuotaTable', () => {
+  const originalColumns = process.stdout.columns
+  const graphemes = new Intl.Segmenter()
   let consoleSpy: MockInstance<typeof console.log>
 
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-29T07:00:00Z'))
+    setColumns(undefined)
     consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => { })
   })
 
   afterEach(() => {
+    setColumns(originalColumns)
     vi.useRealTimers()
     consoleSpy.mockRestore()
   })
+
+  function setColumns(width: number | undefined) {
+    ;(process.stdout as { columns?: number }).columns = width
+  }
+
+  function displayWidth(text: string): number {
+    let width = 0
+    for (const { segment } of graphemes.segment(stripVTControlCharacters(text))) {
+      width += /\p{Extended_Pictographic}/u.test(segment) ? 2 : 1
+    }
+    return width
+  }
+
+  function tableLines() {
+    const output = consoleSpy.mock.calls.map(c => c[0]).join('\n')
+    return stripVTControlCharacters(output).split('\n')
+      .filter(line => /^[┌│├└]/.test(line))
+  }
+
+  function joinedModels() {
+    const rows: string[][] = []
+    let current: string[] = []
+    for (const line of tableLines()) {
+      if (line.startsWith('│')) {
+        current.push(line)
+      } else if (current.length > 0) {
+        rows.push(current)
+        current = []
+      }
+    }
+    return rows.slice(1).map(row =>
+      row.map(line => line.split('│')[1].slice(1, -1)).join('').trimEnd())
+  }
 
   function tableRows() {
     const output = consoleSpy.mock.calls.map(c => c[0]).join('\n')
@@ -364,5 +401,112 @@ describe('printQuotaTable', () => {
     expect(tableRows().slice(1)).toEqual(grouped
       ? [['Autocomplete Model', '🟡 50%', 'N/A', 'N/A', 'N/A']]
       : [['Autocomplete Model', 'N/A', 'N/A']])
+  })
+
+  it.each([80, 99])('fits the grouped table into %i columns with complete model names', width => {
+    setColumns(width)
+    const labels = [
+      'Claude Opus 5.5 (High)',
+      'Claude Sonnet 4.6 (Thinking)',
+      'Gemini 2.5 Pro Preview (Experimental)',
+      'Gemini 2.5 Pro Experimental Long Model Name'
+    ]
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'local',
+      models: labels.map(label => ({ label, modelId: label, remainingPercentage: 1, isExhausted: false })),
+      quotaGroups: [
+        {
+          displayName: 'Claude',
+          description: `Models: ${labels[0]}, ${labels[1]}`,
+          buckets: [
+            bucket('5h', 0, '2026-12-30T06:59:59Z'),
+            bucket('weekly', 0, '2027-01-05T06:59:00Z')
+          ]
+        },
+        {
+          displayName: 'Gemini',
+          description: `Models: ${labels[2]}, ${labels[3]}`,
+          buckets: [
+            bucket('5h', 100, '2026-12-29T07:18:28Z'),
+            bucket('weekly', 53, '2027-01-02T19:43:52Z')
+          ]
+        }
+      ]
+    })
+
+    const lines = tableLines()
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(width)
+    expect(tableRows()[0]).toEqual(['Model', '5h Left', 'Resets In', 'Week Left', 'Resets In'])
+    expect(joinedModels()).toEqual(labels)
+    expect(tableRows().some(row => row[1] === '❌ EXHAUSTED' && row[3] === '❌ EXHAUSTED')).toBe(true)
+  })
+
+  it('keeps the wide grouped table at 100 columns and when stdout is not a terminal', () => {
+    const labels = ['Claude Opus 5.5 (High)', 'Claude Sonnet 4.6 (Thinking)']
+    const snapshot: QuotaSnapshot = {
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'local',
+      models: labels.map(label => ({ label, modelId: label, remainingPercentage: 1, isExhausted: false })),
+      quotaGroups: [{
+        displayName: 'Claude',
+        description: `Models: ${labels.join(', ')}`,
+        buckets: [
+          bucket('5h', 0, '2026-12-30T06:59:59Z'),
+          bucket('weekly', 0, '2027-01-05T06:59:00Z')
+        ]
+      }]
+    }
+
+    const outputs = ([100, undefined] as const).map(width => {
+      consoleSpy.mockClear()
+      setColumns(width)
+      printQuotaTable(snapshot)
+
+      const lines = tableLines()
+      expect(lines.length).toBeGreaterThan(0)
+      for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(100)
+      expect(tableRows()[0]).toEqual(['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In'])
+      expect(joinedModels()).toEqual(labels)
+      expect(tableRows()).toHaveLength(labels.length + 1)
+      return consoleSpy.mock.calls.map(c => c[0]).join('\n')
+    })
+
+    expect(outputs[0]).toBe(outputs[1])
+  })
+
+  it('keeps the model column at least 12 cells wide and leaves ungrouped tables unchanged', () => {
+    const label = 'Claude Sonnet 4.6 (Thinking)'
+    setColumns(50)
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'local',
+      models: [{ label, modelId: label, remainingPercentage: 1, isExhausted: false }],
+      quotaGroups: [{
+        displayName: 'Claude',
+        description: `Models: ${label}`,
+        buckets: [bucket('5h', 0), bucket('weekly', 100)]
+      }]
+    })
+    for (const line of tableLines()) expect(displayWidth(line)).toBe(68)
+    expect(joinedModels()).toEqual([label])
+
+    const ungrouped: QuotaSnapshot = {
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [{ label, modelId: label, remainingPercentage: 0.5, isExhausted: false }]
+    }
+    consoleSpy.mockClear()
+    setColumns(80)
+    printQuotaTable(ungrouped)
+    const at80 = consoleSpy.mock.calls.map(c => c[0]).join('\n')
+
+    consoleSpy.mockClear()
+    setColumns(undefined)
+    printQuotaTable(ungrouped)
+    const piped = consoleSpy.mock.calls.map(c => c[0]).join('\n')
+
+    expect(at80).toBe(piped)
   })
 })

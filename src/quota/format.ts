@@ -125,10 +125,21 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
   }
 
   const hasGroups = snapshot.quotaGroups?.length
+  // A pipe or a file has no width and gets the wide table.
+  const width = process.stdout.columns || Infinity
+  const compact = hasGroups && width < 100
   const table = new Table({
-    head: hasGroups
-      ? ['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In']
-      : ['Model', 'Remaining', 'Resets In'],
+    head: compact
+      ? ['Model', '5h Left', 'Resets In', 'Week Left', 'Resets In']
+      : hasGroups
+        ? ['Model', '5h Remaining', '5h Resets In', 'Weekly Remaining', 'Weekly Resets In']
+        : ['Model', 'Remaining', 'Resets In'],
+    ...(compact && {
+      // The four fixed columns and the six borders take 56.
+      colWidths: [Math.max(12, width - 56), 14, 11, 14, 11],
+      wordWrap: true,
+      wrapOnWordBoundary: false
+    }),
     style: {
       head: ['cyan'],
       border: ['gray']

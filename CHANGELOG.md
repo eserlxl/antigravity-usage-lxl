@@ -23,6 +23,7 @@
 - When no login is available, `auto` says why the IDE and `agy` failed.
 - `quota --all` orders accounts by their lower remaining limit instead of the five-hour limit alone, and other account lists follow the address.
 - `quota --all` shows upcoming resets below 100% and the source and age of saved figures.
+- The quota table fits into an 80-column terminal, using shorter headings and wrapping long model names below 100 columns.
 
 ## 0.4.1
 
