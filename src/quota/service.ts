@@ -26,22 +26,15 @@ import type { QuotaSnapshot } from './types.js'
 export type QuotaMethod = QuotaSnapshot['method'] | 'auto'
 
 function requireQuota(snapshot: QuotaSnapshot, failure?: unknown): QuotaSnapshot {
-  const { quotaGroups, models, promptCredits } = snapshot
-  if (promptCredits) {
-    const { available, monthly, usedPercentage, remainingPercentage } = promptCredits
-    if (![available, monthly, usedPercentage, remainingPercentage].every(Number.isFinite)) {
-      delete snapshot.promptCredits
-    } else if (snapshot.method === 'google') {
-      return snapshot
-    }
-  }
+  const { method, quotaGroups, models, promptCredits } = snapshot
   if (
+    (method === 'google' && promptCredits) ||
     quotaGroups?.some(group => group.buckets.length > 0) ||
     models.some(model => Number.isFinite(model.remainingPercentage) || model.isExhausted === true)
   ) {
     return snapshot
   }
-  throw failure ?? new Error(`No quota data returned by ${snapshot.method}`)
+  throw failure ?? new Error(`No quota data returned by ${method}`)
 }
 
 /** Account files are read only when Google is asked, so a damaged one cannot stop the IDE or agy. */
