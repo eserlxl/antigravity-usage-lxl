@@ -6,10 +6,11 @@
  */
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { getTokensPath, getConfigDir, getAccountDir } from '../core/env.js'
+import { dirname, join } from 'node:path'
+import { getTokensPath, getConfigDir, getAccountsDir } from '../core/env.js'
 import { writeJsonAtomic } from '../core/files.js'
 import { debug } from '../core/logger.js'
+import { maskEmail } from '../core/mask.js'
 import { 
   getActiveAccountEmail,
   setActiveAccountEmail
@@ -132,7 +133,7 @@ export function hasTokens(): boolean {
 }
 
 /**
- * Get config directory info for doctor command
+ * Get config directory info for the doctor command, whose output people share: the address in the path is masked
  */
 export function getStorageInfo(): { configDir: string; tokensPath: string; exists: boolean } {
   const configDir = getConfigDir()
@@ -143,7 +144,7 @@ export function getStorageInfo(): { configDir: string; tokensPath: string; exist
   let exists: boolean
   
   if (activeEmail) {
-    tokensPath = `${getAccountDir(activeEmail)}/tokens.json`
+    tokensPath = join(getAccountsDir(), maskEmail(activeEmail), 'tokens.json')
     exists = accountExists(activeEmail)
   } else {
     tokensPath = getTokensPath()
