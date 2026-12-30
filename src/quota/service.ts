@@ -65,7 +65,7 @@ export async function fetchQuota(method: QuotaMethod = 'auto', getManager: () =>
     agyError = err
     debug('service', 'agy method failed', err)
     if (method === 'agy') {
-      throw new Error(`\`agy usage --json\` failed: ${firstLine(err)}\nCheck that agy is installed and you are signed in.`)
+      throw new Error(`\`agy usage --json\` failed: ${firstLine(err)}\nCheck that agy is installed and you are signed in.`, { cause: err })
     }
   }
 

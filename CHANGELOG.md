@@ -1,5 +1,12 @@
 # Changes
 
+## 0.4.1
+
+Only the build tools changed. The command works as in 0.4.0.
+
+- The build and test tools are updated, so installing no longer reports deprecated packages, known vulnerabilities or
+  blocked install scripts. None of these tools is part of the installed command.
+
 ## 0.4.0
 
 To update from 0.3.1 or older, follow [Update](docs/installation.md#update): run the new installer from a separate clone.

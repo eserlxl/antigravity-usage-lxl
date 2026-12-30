@@ -14,9 +14,10 @@ command in `~/.local/bin` can hide the packaged one. Your accounts stay.
 
 ```bash
 npm uninstall -g --prefix ~/.local antigravity-usage-lxl
+hash -r
 ```
 
-Then delete `~/.local/share/antigravity-usage`. To remove the package, run `yay -Rs antigravity-usage-lxl`.
+Without `hash -r`, an open terminal still looks for the old command. Then delete `~/.local/share/antigravity-usage`. To remove the package, run `yay -Rs antigravity-usage-lxl`.
 
 The sections below are for the installation with `install.sh`.
 

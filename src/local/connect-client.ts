@@ -89,7 +89,7 @@ export class ConnectClient {
       return this.parseUserStatus(response)
     } catch (err) {
       debug('connect-client', 'Connect RPC call failed', err)
-      throw new Error(`Failed to fetch user status: ${err instanceof Error ? err.message : 'Unknown error'}`)
+      throw new Error(`Failed to fetch user status: ${err instanceof Error ? err.message : 'Unknown error'}`, { cause: err })
     }
   }
 
