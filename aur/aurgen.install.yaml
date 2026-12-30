@@ -1,0 +1,17 @@
+package:
+  name: antigravity-usage-lxl
+  # The detection also reads install.sh, which the package does not use.
+  depends:
+    - nodejs
+    - procps-ng
+    - iproute2
+    - "!bash"
+    - "!coreutils"
+    - "!git"
+    - "!npm"
+  # npm ci brings the TypeScript version of package-lock.json.
+  makedepends:
+    - npm
+    - "!typescript"
+  optdepends:
+    - "antigravity-cli: read the quota with agy while the IDE is closed"
