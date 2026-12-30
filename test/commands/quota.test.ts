@@ -5,7 +5,8 @@ import * as storage from '../../src/accounts/storage.js'
 import { quotaCommand } from '../../src/commands/quota.js'
 import { getAccountDir } from '../../src/core/env.js'
 import {
-  AntigravityNotRunningError, LocalConnectionError, PortDetectionError, RateLimitError
+  AntigravityNotRunningError, APIError, AuthenticationError, LocalConnectionError,
+  NetworkError, NoAuthMethodAvailableError, NotLoggedInError, PortDetectionError, RateLimitError
 } from '../../src/core/errors.js'
 import { fetchQuota } from '../../src/quota/service.js'
 import type { QuotaSnapshot } from '../../src/quota/types.js'
@@ -38,19 +39,36 @@ describe('quota --json', () => {
     return JSON.parse(vi.mocked(console.log).mock.calls[0].join(' '))
   }
 
-  it.each([
-    [new AntigravityNotRunningError(), 'Tip: Make sure'],
-    [new LocalConnectionError(), 'Tip: Try restarting'],
-    [new PortDetectionError(), 'Tip: This may happen'],
-    [new RateLimitError('Slow down', 1500), 'Retry after 2 seconds.']
-  ] as const)('sends advice for %s only to stderr', async (error, advice) => {
+  it.each<[unknown, string[]]>([
+    [new NoAuthMethodAvailableError(), ['❌ Unable to fetch quota. Start Antigravity in your IDE, sign in to the agy CLI, or run `antigravity-usage login`.']],
+    [new AntigravityNotRunningError(), [
+      '❌ Antigravity language server is not running. Please start Antigravity in your IDE.',
+      '\nTip: Make sure Antigravity is running in your IDE (VSCode, etc.)'
+    ]],
+    [new LocalConnectionError(), [
+      '❌ Failed to connect to local Antigravity server.',
+      '\nTip: Try restarting your IDE or the Antigravity extension.'
+    ]],
+    [new PortDetectionError(), [
+      '❌ Could not detect Antigravity server port.',
+      '\nTip: This may happen if the Antigravity language server is still starting up.'
+    ]],
+    [new NotLoggedInError(), ['❌ Not logged in. Run: antigravity-usage login']],
+    [new AuthenticationError(), ['❌ Authentication failed. Please login again.']],
+    [new NetworkError(), ['❌ Network error. Please check your connection.']],
+    [new RateLimitError('Slow down', 1500), ['❌ Slow down', 'Retry after 2 seconds.']],
+    [new RateLimitError('Slow down'), ['❌ Slow down']],
+    [new APIError('Server failed', 500), ['❌ Server failed']],
+    [new Error('boom'), ['❌ Failed to fetch quota: boom']],
+    ['boom', ['❌ Failed to fetch quota: Unknown error']]
+  ])('reports %s only to stderr and exits with 1', async (error, expected) => {
     vi.mocked(fetchQuota).mockRejectedValueOnce(error)
 
     await expect(quotaCommand({ json: true })).rejects.toThrow('exit')
 
     expect(process.exit).toHaveBeenCalledWith(1)
     expect(console.log).not.toHaveBeenCalled()
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(advice))
+    expect(vi.mocked(console.error).mock.calls).toEqual(expected.map(line => [line]))
   })
 
   it.each([

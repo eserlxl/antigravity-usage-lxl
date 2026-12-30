@@ -133,67 +133,35 @@ async function fetchAllAccountsQuota(options: QuotaOptions): Promise<void> {
   }
 }
 
+/** Errors whose message is shown as it is, with a tip where there is one */
+const KNOWN_ERRORS: [abstract new (...args: never[]) => Error, tip?: string][] = [
+  [NoAuthMethodAvailableError],
+  [AntigravityNotRunningError, 'Make sure Antigravity is running in your IDE (VSCode, etc.)'],
+  [LocalConnectionError, 'Try restarting your IDE or the Antigravity extension.'],
+  [PortDetectionError, 'This may happen if the Antigravity language server is still starting up.'],
+  [NotLoggedInError],
+  [AuthenticationError],
+  [NetworkError],
+  [RateLimitError],
+  [APIError]
+]
+
 /**
  * Handle quota errors
  */
 function handleQuotaError(err: unknown): never {
-  if (err instanceof NoAuthMethodAvailableError) {
-    logError(err.message)
-    process.exit(1)
+  const message = err instanceof Error ? err.message : 'Unknown error'
+  const known = KNOWN_ERRORS.find(([type]) => err instanceof type)
+  if (known) {
+    logError(message)
+    if (known[1]) console.error(`\nTip: ${known[1]}`)
+  } else {
+    logError(`Failed to fetch quota: ${message}`)
+    debug('quota', 'Error details', err)
   }
-
-  // Local method specific errors
-  if (err instanceof AntigravityNotRunningError) {
-    logError(err.message)
-    console.error('\nTip: Make sure Antigravity is running in your IDE (VSCode, etc.)')
-    process.exit(1)
+  if (err instanceof RateLimitError && err.retryAfterMs) {
+    console.error(`Retry after ${Math.ceil(err.retryAfterMs / 1000)} seconds.`)
   }
-
-  if (err instanceof LocalConnectionError) {
-    logError(err.message)
-    console.error('\nTip: Try restarting your IDE or the Antigravity extension.')
-    process.exit(1)
-  }
-
-  if (err instanceof PortDetectionError) {
-    logError(err.message)
-    console.error('\nTip: This may happen if the Antigravity language server is still starting up.')
-    process.exit(1)
-  }
-
-  // Google method specific errors
-  if (err instanceof NotLoggedInError) {
-    logError(err.message)
-    process.exit(1)
-  }
-
-  if (err instanceof AuthenticationError) {
-    logError(err.message)
-    process.exit(1)
-  }
-
-  if (err instanceof NetworkError) {
-    logError(err.message)
-    process.exit(1)
-  }
-
-  if (err instanceof RateLimitError) {
-    logError(err.message)
-    if (err.retryAfterMs) {
-      const seconds = Math.ceil(err.retryAfterMs / 1000)
-      console.error(`Retry after ${seconds} seconds.`)
-    }
-    process.exit(1)
-  }
-
-  if (err instanceof APIError) {
-    logError(err.message)
-    process.exit(1)
-  }
-
-  // Unknown error
-  logError(`Failed to fetch quota: ${err instanceof Error ? err.message : 'Unknown error'}`)
-  debug('quota', 'Error details', err)
   process.exit(1)
 }
 
