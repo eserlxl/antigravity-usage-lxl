@@ -33,7 +33,7 @@ function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string 
   return `🔴 ${pct}%`
 }
 
-function formatResetTime(resetTime?: string): string {
+export function formatResetTime(resetTime?: string): string {
   const ms = timeUntilResetMs(resetTime)
   if (ms === undefined) return 'N/A'
   if (ms < 60_000) return '<1m'
@@ -45,11 +45,15 @@ function formatResetTime(resetTime?: string): string {
   return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
 }
 
-export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): QuotaGroupBucketInfo | undefined {
-  // With equal figures the later reset counts, because the model stays blocked until then.
-  return buckets.filter(bucket => bucket.window === window).sort((a, b) =>
+/** With equal figures the later reset counts, because the model stays blocked until then. */
+export function lowestLimit<T extends { remainingPercentage: number; resetTime?: string }>(limits: T[]): T | undefined {
+  return [...limits].sort((a, b) =>
     a.remainingPercentage - b.remainingPercentage ||
     (timeUntilResetMs(b.resetTime) ?? 0) - (timeUntilResetMs(a.resetTime) ?? 0))[0]
+}
+
+export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): QuotaGroupBucketInfo | undefined {
+  return lowestLimit(buckets.filter(bucket => bucket.window === window))
 }
 
 export function quotaGroupRows(snapshot: QuotaSnapshot, allModels?: boolean) {

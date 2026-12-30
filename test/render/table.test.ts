@@ -72,9 +72,10 @@ describe('renderAllQuotaTable', () => {
     const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
     renderAllQuotaTable(results, { allModels })
     const output = stripVTControlCharacters(stdout.mock.calls.map(c => c[0]).join('\n'))
-    const lines = output.split('\n').filter(line => line.startsWith('│'))
+    const lines = output.split('\n')
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(width)
-    return lines.map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
+    return lines.filter(line => line.startsWith('│'))
+      .map(line => line.slice(1, -1).split('│').map(cell => cell.trim()))
   }
 
   it.each([80, 100])('wraps addresses and keeps quota and error details at %i columns', width => {
@@ -96,20 +97,27 @@ describe('renderAllQuotaTable', () => {
     expect(output).toContain('Connection failed')
   })
 
-  it.each([80, 100])('shows complete bars and independent group minima at %i columns', width => {
+  it.each([80, 100])('shows complete bars and resets for independent group minima at %i columns', width => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T07:00:00Z'))
     const gemini = group('Gemini', 80, 90)
     gemini.buckets.push(...group('Gemini', 95, 53).buckets)
+    gemini.buckets[2].resetTime = '2027-01-02T19:00:00Z'
     const claude = group('Claude', 70, 90)
     claude.buckets.push(...group('Claude', 20, 100).buckets)
+    claude.buckets[3].resetTime = '2026-12-29T08:00:00Z'
+    claude.buckets.push({ ...claude.buckets[3], resetTime: '2026-12-29T09:30:00Z' })
+    const full = group('Claude', 100, 100)
+    full.buckets[0].resetTime = '2027-01-02T19:00:00Z'
     const table = rows([
       account('low@example.com', [1], [gemini, claude]),
-      account('full@example.com', [], [group('Claude', 100, 100)])
+      account('full@example.com', [], [full])
     ], width)
 
     expect(table).toEqual([
       ['Account', 'Source', 'Credits', '5h Remaining', 'Weekly Remaining'],
       ['full@example.com', 'GOOGLE', '-', '██████████ 100%', '██████████ 100%'],
-      ['low@example.com', 'GOOGLE', '-', '██░░░░░░░░ 20%', '█████░░░░░ 53%']
+      ['low@example.com', 'GOOGLE', '-', '██░░░░░░░░ 20%', '█████░░░░░ 53%'],
+      ['', '', '', 'resets 2h 30m', 'resets 4d 12h']
     ])
   })
 
@@ -127,18 +135,23 @@ describe('renderAllQuotaTable', () => {
       : ['████████░░ 80%', '█████░░░░░ 50%'])
   })
 
-  it('keeps the active marker and cache age readable at 80 columns', () => {
+  it.each([
+    [80, 'L 48h', 'G <1m'],
+    [100, 'LOCAL (48h)', 'GOOGLE (<1m)']
+  ])('keeps the active marker and saved source and age readable at %i columns', (width, local, google) => {
+    const savedLocal = account('long-account-name@example.com', [], [group('Gemini', 100, 100)])
+    savedLocal.snapshot!.method = 'local'
     const table = rows([
-      {
-        ...account('long-account-name@example.com', [], [group('Gemini', 100, 100)]),
-        status: 'cached', cacheAge: 48 * 3600, isActive: true
-      },
+      { ...savedLocal, status: 'cached', cacheAge: 48 * 3600, isActive: true },
       { ...account('old@example.com', [0.4]), status: 'cached', cacheAge: 59 }
-    ])
+    ], width)
 
     expect(table[1][0]).toMatch(/^\[\*\] long-account/)
-    expect(table[1][1]).toBe('C 48h')
-    expect(table.find(row => row[0] === 'old@example.com')?.[1]).toBe('C <1m')
+    expect(table[1][1]).toBe(local)
+    expect(table.find(row => row[0] === 'old@example.com')?.[1]).toBe(google)
+    expect(console.log).toHaveBeenCalledWith(width === 80
+      ? 'L = LOCAL, G = GOOGLE. A time after the source is the age of saved figures.'
+      : 'A time after the source is the age of saved figures.')
   })
 
   it('lists why saved figures are shown for cached rows', () => {
@@ -163,7 +176,7 @@ describe('renderAllQuotaTable', () => {
     ], 100)
 
     expect(table.slice(1)).toEqual([
-      ['old@example.com', 'Cached (1m)', '-', '████░░░░░░ 40%', '-'],
+      ['old@example.com', 'GOOGLE (1m)', '-', '████░░░░░░ 40%', '-'],
       ['low@example.com', 'GOOGLE', '-', '███░░░░░░░ 30%', '██████████ 100%'],
       ['new@example.com', 'GOOGLE', '-', '███████░░░ 70%', '░░░░░░░░░░ 0%'],
       ['err@example.com', '-', '-', 'Offline', '-']
@@ -207,6 +220,25 @@ describe('renderAllQuotaTable', () => {
     ])
   })
 
+  it.each([false, true])('shows the later reset of equally low visible models (allModels %s)', allModels => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T07:00:00Z'))
+    const result = account('a@example.com', [0.4, 0.4, 0, 0.41])
+    const [first, second, hidden, higher] = result.snapshot!.models
+    first.resetTime = '2026-12-29T08:00:00Z'
+    second.resetTime = '2026-12-29T09:00:00Z'
+    hidden.isAutocompleteOnly = true
+    hidden.resetTime = '2026-12-29T10:00:00Z'
+    higher.resetTime = '2026-12-29T11:00:00Z'
+    const passed = account('passed@example.com', [0.5])
+    passed.snapshot!.models[0].resetTime = '2026-12-29T06:59:00Z'
+
+    expect(rows([result, passed], 80, allModels).slice(1)).toEqual([
+      ['passed@example.com', 'GOOGLE', '-', '█████░░░░░ 50%'],
+      ['a@example.com', 'GOOGLE', '-', allModels ? '░░░░░░░░░░ 0%' : '████░░░░░░ 40%'],
+      ['', '', '', allModels ? 'resets 3h 0m' : 'resets 2h 0m']
+    ])
+  })
+
   it.each([undefined, 0.5])('counts an exhausted model after a full one as zero with fraction %s', fraction => {
     const blocked = account('blocked@example.com', [1, 0.5])
     blocked.snapshot!.models[1].isExhausted = true
@@ -233,7 +265,7 @@ describe('renderAllQuotaTable', () => {
     ], 100)
 
     expect(table.slice(1)).toEqual([
-      ['old@example.com', 'Cached (?)', '-', '░░░░░░░░░░ N/A', '-'],
+      ['old@example.com', 'GOOGLE (?)', '-', '░░░░░░░░░░ N/A', '-'],
       ['bad@example.com', 'GOOGLE', '-', '░░░░░░░░░░ N/A', '░░░░░░░░░░ N/A']
     ])
   })

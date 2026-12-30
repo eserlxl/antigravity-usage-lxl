@@ -4,7 +4,7 @@
 
 import Table from 'cli-table3'
 import type { AccountSummary } from '../accounts/types.js'
-import { lowestBucket, quotaGroupRows } from '../quota/format.js'
+import { formatResetTime, lowestBucket, lowestLimit, quotaGroupRows } from '../quota/format.js'
 import type { QuotaSnapshot } from '../quota/types.js'
 import { modelPercentage } from '../quota/values.js'
 
@@ -123,7 +123,7 @@ export interface AllAccountsQuotaResult {
 /**
  * Format quota remaining bar
  */
-function formatQuotaRemainingBar(remainingPercentage: number | undefined): string {
+function formatQuotaRemainingBar(remainingPercentage: number | undefined, resetTime?: string): string {
   const width = 10
   const filledChar = '█'
   const emptyChar = '░'
@@ -136,7 +136,9 @@ function formatQuotaRemainingBar(remainingPercentage: number | undefined): strin
   const filled = Math.max(0, Math.min(width, Math.round((remainingPercentage / 100) * width)))
   const empty = width - filled
 
-  return `${filledChar.repeat(filled)}${emptyChar.repeat(empty)} ${remainingPercentage}%`
+  const bar = `${filledChar.repeat(filled)}${emptyChar.repeat(empty)} ${remainingPercentage}%`
+  const reset = remainingPercentage < 100 ? formatResetTime(resetTime) : 'N/A'
+  return reset === 'N/A' ? bar : `${bar}\nresets ${reset}`
 }
 
 /**
@@ -150,23 +152,20 @@ function quotaColumns(snapshot: QuotaSnapshot | undefined, allModels?: boolean) 
   if (snapshot?.quotaGroups?.length) {
     const groups = new Set(quotaGroupRows(snapshot, allModels).flatMap(row => row.groups))
     const buckets = [...groups].flatMap(group => group.buckets)
-    const fiveHour = lowestBucket(buckets, '5h')?.remainingPercentage
-    const weekly = lowestBucket(buckets, 'weekly')?.remainingPercentage
-    const limits = [fiveHour, weekly].filter(value => value !== undefined)
-    return {
-      sortValue: limits.length ? Math.min(...limits) : -1,
-      fiveHour: fiveHour === undefined ? '-' : formatQuotaRemainingBar(fiveHour),
-      weekly: weekly === undefined ? '-' : formatQuotaRemainingBar(weekly)
-    }
+    const limits = [lowestBucket(buckets, '5h'), lowestBucket(buckets, 'weekly')]
+    const [fiveHour, weekly] = limits.map(limit =>
+      limit ? formatQuotaRemainingBar(limit.remainingPercentage, limit.resetTime) : '-')
+    return { sortValue: lowestLimit(limits.filter(limit => limit !== undefined))?.remainingPercentage ?? -1, fiveHour, weekly }
   }
 
   const models = snapshot?.models?.filter(m => allModels || !m.isAutocompleteOnly) ?? []
-  const values = models.map(m => m.isExhausted ? 0 : modelPercentage(m.remainingPercentage))
-    .filter(value => value !== undefined)
-  const minimum = values.length ? values.reduce((min, value) => Math.min(min, value)) : undefined
+  const lowest = lowestLimit(models.flatMap(({ isExhausted, remainingPercentage: fraction, resetTime }) => {
+    const remainingPercentage = isExhausted ? 0 : modelPercentage(fraction)
+    return remainingPercentage === undefined ? [] : [{ remainingPercentage, resetTime }]
+  }))
   return {
-    sortValue: minimum ?? -1,
-    fiveHour: models.length ? formatQuotaRemainingBar(minimum) : '-',
+    sortValue: lowest?.remainingPercentage ?? -1,
+    fiveHour: models.length ? formatQuotaRemainingBar(lowest?.remainingPercentage, lowest?.resetTime) : '-',
     weekly: '-'
   }
 }
@@ -246,7 +245,7 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
       let source = snapshot?.method.toUpperCase() || '-'
       if (result.status === 'cached') {
         const age = formatCacheAge(result.cacheAge)
-        source = totalWidth < 100 ? `C ${age}` : `Cached (${age})`
+        source = totalWidth < 100 ? `${source[0]} ${age}` : `${source} (${age})`
         if (result.error) staleReasons.push(`${result.email}: ${result.error}`)
       }
 
@@ -285,6 +284,9 @@ export function renderAllQuotaTable(results: AllAccountsQuotaResult[], options: 
   }
 
   console.log('\n[*] = active account')
+  if (results.some(result => result.status === 'cached')) {
+    console.log(`${totalWidth < 100 ? 'L = LOCAL, G = GOOGLE. ' : ''}A time after the source is the age of saved figures.`)
+  }
   console.log('💡 Use --refresh to fetch latest data\n')
 }
 

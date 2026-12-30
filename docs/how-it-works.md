@@ -16,6 +16,7 @@ When two limits are equally low, the later reset time counts.
 Without `--all-models`, both tables omit Gemini 2.5 autocomplete models and groups matched only by those models.
 Groups shared with visible models still count. For each account, `--all` shows the lowest remaining percentage
 across visible groups separately for each window. With no groups, it uses the lowest visible model figure.
+Below each figure under 100% stands the time until it resets.
 The `--all` table puts the account with the most quota left first and counts the lower of its two limits. Accounts
 without a figure and those with an error come last. All other account lists, and `--all --json`, follow the address.
 `--all-models` has no effect on JSON.
@@ -50,6 +51,9 @@ whichever comes first.
 If the snapshot is missing or stale, the command asks Google. If the request fails, it can still use a stale
 snapshot. It ignores entries with an invalid or future `cachedAt` timestamp or a different account email, and those that version
 0.3.1 or older saved.
+
+The `--all` table shows where saved figures came from and how long ago they were saved, as
+`LOCAL (1m)` or `GOOGLE (1m)`. Below 100 columns, these appear as `L 1m` or `G 1m`.
 
 `quota --all --refresh` skips the cache even on failure. A successful request still updates the cache. If saving
 fails, the command warns and returns the fresh result.
