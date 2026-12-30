@@ -14,22 +14,6 @@ export interface FormatOptions {
 }
 
 /**
- * Format milliseconds to human readable time
- */
-function formatTimeUntilReset(ms?: number): string {
-  if (ms === undefined || ms <= 0) return 'N/A'
-  if (ms < 60_000) return '<1m'
-
-  const hours = Math.floor(ms / (1000 * 60 * 60))
-  const minutes = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60))
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`
-  }
-  return `${minutes}m`
-}
-
-/**
  * Format remaining percentage for display
  */
 function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string {
@@ -49,13 +33,16 @@ function formatRemaining(quota?: ModelQuotaInfo | QuotaGroupBucketInfo): string 
   return `🔴 ${pct}%`
 }
 
-function formatResetTime(bucket?: QuotaGroupBucketInfo): string {
-  const ms = timeUntilResetMs(bucket?.resetTime)
-  if (!ms) return 'N/A'
+function formatResetTime(resetTime?: string): string {
+  const ms = timeUntilResetMs(resetTime)
+  if (ms === undefined) return 'N/A'
+  if (ms < 60_000) return '<1m'
 
   const hours = Math.floor(ms / 3_600_000)
   if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`
-  return formatTimeUntilReset(ms)
+
+  const minutes = Math.floor((ms % 3_600_000) / 60_000)
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
 }
 
 export function lowestBucket(buckets: QuotaGroupBucketInfo[], window: string): QuotaGroupBucketInfo | undefined {
@@ -100,9 +87,9 @@ function formatGroupRow(label: string, buckets: QuotaGroupBucketInfo[]): string[
   return [
     label,
     formatRemaining(fiveHour),
-    formatResetTime(fiveHour),
+    formatResetTime(fiveHour?.resetTime),
     formatRemaining(weekly),
-    formatResetTime(weekly)
+    formatResetTime(weekly?.resetTime)
   ]
 }
 
@@ -151,7 +138,7 @@ export function printQuotaTable(snapshot: QuotaSnapshot, options: FormatOptions 
   } else {
     for (const model of snapshot.models) {
       if (!options.allModels && model.isAutocompleteOnly) continue
-      table.push([model.label, formatRemaining(model), formatTimeUntilReset(model.timeUntilResetMs)])
+      table.push([model.label, formatRemaining(model), formatResetTime(model.resetTime)])
     }
   }
 

@@ -9,6 +9,7 @@
 - When Google denies permission (HTTP 403), the message says so instead of asking for a new login.
 - `logout` no longer fails when the active account is already gone. It says `Not logged in.` or removes an old tokens file.
 - When two limits are equally low, the table shows the later reset time, because the model stays blocked until then.
+- Model rows show long reset times in days, as in `6d 23h`, like the group rows.
 
 ## 0.4.1
 

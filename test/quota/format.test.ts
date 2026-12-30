@@ -32,6 +32,27 @@ describe('printQuotaJson', () => {
     const parsed = JSON.parse(output as string)
     expect(parsed.method).toBe('google')
   })
+
+  it('should keep timeUntilResetMs in JSON output', () => {
+    const snapshot: QuotaSnapshot = {
+      timestamp: '2026-01-14T12:00:00.000Z',
+      method: 'google',
+      models: [
+        {
+          label: 'Test Model',
+          modelId: 'test-model',
+          remainingPercentage: 0.5,
+          isExhausted: false,
+          resetTime: '2026-01-21T11:59:00.000Z',
+          timeUntilResetMs: 604740000
+        }
+      ]
+    }
+
+    printQuotaJson(snapshot)
+
+    expect(JSON.parse(consoleSpy.mock.calls[0][0] as string)).toEqual(snapshot)
+  })
 })
 
 describe('printQuotaTable', () => {
@@ -89,10 +110,12 @@ describe('printQuotaTable', () => {
           modelId: 'test-model',
           remainingPercentage: 0.85,
           isExhausted: false,
+          resetTime: '2026-12-29T08:00:00Z',
           timeUntilResetMs: 3600000
         },
         {
-          label: 'Soon', modelId: 'soon', remainingPercentage: 0.1, isExhausted: false, timeUntilResetMs: 1
+          label: 'Soon', modelId: 'soon', remainingPercentage: 0.1, isExhausted: false,
+          resetTime: '2026-12-29T07:00:00.001Z', timeUntilResetMs: 1
         }
       ]
     }
@@ -106,6 +129,42 @@ describe('printQuotaTable', () => {
       ['Test Model', '🟢 85%', '1h 0m'],
       ['Soon', '🔴 10%', '<1m']
     ])
+  })
+
+  it('formats model and group reset times the same way from resetTime', () => {
+    const cases: Array<[string | undefined, number | undefined, string]> = [
+      ['2027-01-05T06:59:00Z', 1, '6d 23h'],
+      ['2026-12-30T07:00:00Z', 3_600_000, '1d 0h'],
+      ['2026-12-30T06:59:59Z', undefined, '23h 59m'],
+      ['2026-12-29T07:01:00Z', undefined, '1m'],
+      ['2026-12-29T07:00:59Z', 3_600_000, '<1m'],
+      ['2026-12-29T07:00:00Z', 3_600_000, 'N/A'],
+      ['2026-12-29T06:59:59Z', 3_600_000, 'N/A'],
+      [undefined, 3_600_000, 'N/A']
+    ]
+
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: cases.map(([resetTime, timeUntilResetMs], i) => ({
+        label: `Model ${i}`, modelId: String(i), remainingPercentage: 0.5, isExhausted: false, resetTime, timeUntilResetMs
+      }))
+    })
+    const modelResets = tableRows().slice(1).map(row => row[2])
+    consoleSpy.mockClear()
+
+    printQuotaTable({
+      timestamp: '2026-12-29T07:00:00Z',
+      method: 'google',
+      models: [],
+      quotaGroups: cases.map(([resetTime], i) => ({
+        displayName: `Group ${i}`, buckets: [bucket('weekly', 50, resetTime)]
+      }))
+    })
+    const groupResets = tableRows().slice(1).map(row => row[4])
+
+    expect(modelResets).toEqual(cases.map(([, , expected]) => expected))
+    expect(groupResets).toEqual(modelResets)
   })
 
   it('uses both shared limits for variants and exact names with parentheses', () => {
@@ -200,7 +259,10 @@ describe('printQuotaTable', () => {
           resetTime: '2026-12-29T08:15:00Z', timeUntilResetMs: 1000
         },
         { label: 'Claude Opus 5 Preview', modelId: 'preview', remainingPercentage: 0.6, isExhausted: false },
-        { label: 'Carbon', modelId: 'carbon', remainingPercentage: 1, isExhausted: false, timeUntilResetMs: 60000 },
+        {
+          label: 'Carbon', modelId: 'carbon', remainingPercentage: 1, isExhausted: false,
+          resetTime: '2026-12-29T07:01:00Z', timeUntilResetMs: 60000
+        },
         { label: 'Hidden', modelId: 'hidden', isExhausted: false, isAutocompleteOnly: true }
       ],
       quotaGroups: [
